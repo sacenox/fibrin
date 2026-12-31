@@ -3,6 +3,7 @@ namespace fibrin
 pub const SIM_HZ: f32 = 120.0
 pub const SIM_DT: f32 = 1.0 / SIM_HZ
 pub const MAX_SCOURGE: u32 = 10
+pub const MAX_FLOORS: u32 = 3
 pub const DODGE_IFRAME_SEC: f32 = 0.25
 pub const DODGE_RECOVERY_SEC: f32 = 0.20
 pub const DODGE_BUFFER_SEC: f32 = 0.10
@@ -16,10 +17,10 @@ pub const ROOM_PIXEL_W: f32 = 912.0
 pub const ROOM_PIXEL_H: f32 = 624.0
 pub const FLOOR_COLS: u32 = 5
 pub const FLOOR_ROWS: u32 = 5
-pub const MAX_ROOMS: u64 = 8
+pub const MAX_ROOMS: u64 = 12
 
 pub const MAX_ENEMIES: u64 = 24
-pub const MAX_BULLETS: u64 = 160
+pub const MAX_BULLETS: u64 = 192
 pub const MAX_PROPS: u64 = 32
 pub const MAX_PICKUPS: u64 = 32
 pub const MAX_VFX: u64 = 64
@@ -40,6 +41,7 @@ pub const ROOM_KIND_TREASURE: u32 = 2
 pub const ROOM_KIND_SHOP: u32 = 3
 pub const ROOM_KIND_SHRINE: u32 = 4
 pub const ROOM_KIND_BOSS: u32 = 5
+pub const ROOM_KIND_SECRET: u32 = 6
 
 pub const DIR_N: u32 = 0
 pub const DIR_E: u32 = 1
@@ -50,6 +52,9 @@ pub const WPN_BLUNDERBUSS: u32 = 0
 pub const WPN_SIPHON: u32 = 1
 pub const WPN_TOMMY: u32 = 2
 pub const WPN_MALLET: u32 = 3
+pub const WPN_SYRINGE: u32 = 4
+pub const WPN_BUGLE: u32 = 5
+pub const WPN_COUNT: u32 = 6
 
 pub const ENEMY_GERM: u32 = 0
 pub const ENEMY_OCTOPUS: u32 = 1
@@ -57,6 +62,9 @@ pub const ENEMY_THUG: u32 = 2
 pub const ENEMY_PHONOGRAPH: u32 = 3
 pub const ENEMY_DON_CLOT: u32 = 4
 pub const ENEMY_COLLECTOR: u32 = 5
+pub const ENEMY_PHANTOM: u32 = 6
+pub const ENEMY_COLLECTOR_BOSS: u32 = 7
+pub const ENEMY_SHOPKEEPER_MAD: u32 = 8
 
 pub const BULLET_MARIGOLD: u32 = 0
 pub const BULLET_BUBBLE: u32 = 1
@@ -69,6 +77,7 @@ pub const PROP_KEG: u32 = 2
 pub const PROP_PEDESTAL: u32 = 3
 pub const PROP_SHRINE: u32 = 4
 pub const PROP_SHOPKEEPER: u32 = 5
+pub const PROP_PORTAL: u32 = 6
 
 pub const PICKUP_HEART_FULL: u32 = 0
 pub const PICKUP_HEART_HALF: u32 = 1
@@ -81,6 +90,12 @@ pub const VFX_MUZZLE: u32 = 1
 pub const VFX_DUST: u32 = 2
 pub const VFX_SPARK: u32 = 3
 pub const VFX_MALLET_ARC: u32 = 4
+
+pub const SYN_CHERRY_TONIC: u32 = 1 << 0
+pub const SYN_BANDOLIER: u32 = 1 << 1
+pub const SYN_LUCKY_STAR: u32 = 1 << 2
+pub const SYN_BOUNCY_RUBBER: u32 = 1 << 3
+pub const SYN_NITRO_FUSE: u32 = 1 << 4
 
 pub const CUE_BLUNDERBUSS: u32 = 1
 pub const CUE_SIPHON: u32 = 2
@@ -99,14 +114,18 @@ pub const CUE_SCOURGE_LAUGH: u32 = 14
 pub const CUE_BOSS_SLAM: u32 = 15
 pub const CUE_HURT_BOING: u32 = 16
 pub const CUE_SOUNDTRACK: u32 = 17
+pub const CUE_SYRINGE_PING: u32 = 18
+pub const CUE_BUGLE_HORN: u32 = 19
 
 pub const SHOT_NONE: u32 = 0
 pub const SHOT_TITLE: u32 = 1
 pub const SHOT_COMBAT: u32 = 2
-pub const SHOT_BOSS: u32 = 3
-pub const SHOT_SHOP: u32 = 4
-pub const SHOT_SETTINGS: u32 = 5
-pub const SHOT_SUMMARY: u32 = 6
+pub const SHOT_FLOOR2: u32 = 3
+pub const SHOT_BOSS_FINALE: u32 = 4
+pub const SHOT_SHOP: u32 = 5
+pub const SHOT_BESTIARY: u32 = 6
+pub const SHOT_SUMMARY: u32 = 7
+pub const SHOT_SETTINGS: u32 = 8
 
 @repr(C)
 @derive(Copy)
@@ -119,6 +138,8 @@ pub struct RoomNode {
     pub cleared: bool
     pub collapsed: bool
     pub doors: [i32; 4]
+    pub secret_dir: i32
+    pub secret_open: bool
     pub layout_seed: u32
 }
 
@@ -131,6 +152,8 @@ pub const EMPTY_ROOM_NODE: RoomNode = RoomNode {
     cleared: false
     collapsed: false
     doors: [-1i32; 4]
+    secret_dir: -1
+    secret_open: false
     layout_seed: 0
 }
 
@@ -157,6 +180,8 @@ pub struct Enemy {
     pub anim_t: f32
     pub scourged: bool
     pub possessed: bool
+    pub orbit_angle: f32
+    pub lunge_timer: f32
 }
 
 pub const EMPTY_ENEMY: Enemy = Enemy {
@@ -180,6 +205,8 @@ pub const EMPTY_ENEMY: Enemy = Enemy {
     anim_t: 0.0
     scourged: false
     possessed: false
+    orbit_angle: 0.0
+    lunge_timer: 0.0
 }
 
 @repr(C)
@@ -188,6 +215,8 @@ pub struct Bullet {
     pub active: bool
     pub from_player: bool
     pub reflected: bool
+    pub piercing: bool
+    pub wall_piercing: bool
     pub kind: u32
     pub x: f32
     pub y: f32
@@ -201,12 +230,15 @@ pub struct Bullet {
     pub splits: bool
     pub bounces: u32
     pub rot: f32
+    pub last_hit_enemy: i32
 }
 
 pub const EMPTY_BULLET: Bullet = Bullet {
     active: false
     from_player: true
     reflected: false
+    piercing: false
+    wall_piercing: false
     kind: BULLET_MARIGOLD
     x: 0.0
     y: 0.0
@@ -220,6 +252,7 @@ pub const EMPTY_BULLET: Bullet = Bullet {
     splits: false
     bounces: 0
     rot: 0.0
+    last_hit_enemy: -1
 }
 
 @repr(C)
@@ -424,6 +457,9 @@ pub struct Player {
     pub bombs: u32
     pub primary_wpn: u32
     pub secondary_wpn: u32
+    pub primary_scourged: bool
+    pub secondary_scourged: bool
+    pub synergies: u32
     pub damage_mult: f32
     pub fire_rate_mult: f32
     pub fire_cd: f32
@@ -455,6 +491,9 @@ pub const EMPTY_PLAYER: Player = Player {
     bombs: 2
     primary_wpn: WPN_BLUNDERBUSS
     secondary_wpn: WPN_MALLET
+    primary_scourged: false
+    secondary_scourged: false
+    synergies: 0
     damage_mult: 1.0
     fire_rate_mult: 1.0
     fire_cd: 0.0
@@ -483,6 +522,7 @@ pub struct State {
     pub scourge: u32
     pub kills: u32
     pub reflected_shots: u32
+    pub secrets_found: u32
     pub elapsed: f32
     pub rng: u32
     pub run_seed: u32
@@ -507,16 +547,33 @@ pub struct State {
     pub vp_w: f32
     pub vp_h: f32
 
-    pub rooms: [RoomNode; 8]
+    pub rooms: [RoomNode; 12]
     pub room_count: u32
     pub current_room: u32
     pub doors_locked: bool
     pub room_transition_cd: f32
+    pub shopkeeper_aggro: bool
 
     pub collector_hunting: bool
     pub collector_warning: f32
     pub collector_active: bool
     pub treasure_taken_room: i32
+
+    pub bugle_active: bool
+    pub bugle_tick_cd: f32
+    pub bugle_sfx_cd: f32
+    pub bugle_x0: f32
+    pub bugle_y0: f32
+    pub bugle_x1: f32
+    pub bugle_y1: f32
+
+    pub boss_beam_active: bool
+    pub boss_beam_angle: f32
+    pub boss_beam_timer: f32
+    pub boss_beam_x0: f32
+    pub boss_beam_y0: f32
+    pub boss_beam_x1: f32
+    pub boss_beam_y1: f32
 
     pub toast_timer: f32
     pub toast_kind: u32
@@ -536,7 +593,7 @@ pub struct State {
     pub batch: gota.sprite.SpriteBatch
 
     pub enemies: [Enemy; 24]
-    pub bullets: [Bullet; 160]
+    pub bullets: [Bullet; 192]
     pub props: [Prop; 32]
     pub pickups: [Pickup; 32]
     pub bombs: [BombEntity; 12]
@@ -568,34 +625,67 @@ pub fn scourge_multiplier(scourge: u32) -> f32 {
     1.0 + clamped.to_f32() * 0.1
 }
 
+pub fn active_scourge_name(scourge: u32) -> str {
+    if scourge >= 9 { "OF RAGE" }
+    else if scourge >= 7 { "OF VEIL" }
+    else if scourge >= 5 { "OF BLOOD" }
+    else if scourge >= 3 { "OF RISK" }
+    else if scourge >= 1 { "OF GREED" }
+    else { "PURE BLOOD" }
+}
+
+pub fn floor_title(floor: u32) -> str {
+    if floor == 1 { "01 ATRIUM PARLOR" }
+    else if floor == 2 { "02 VEIN VAULT" }
+    else { "03 HEART CHAMBER" }
+}
+
+pub fn floor_short_label(floor: u32) -> str {
+    if floor == 1 { "01 ATRIUM" }
+    else if floor == 2 { "02 VAULT" }
+    else { "03 HEART" }
+}
+
 pub fn weapon_name(wpn: u32) -> str {
     if wpn == WPN_BLUNDERBUSS { "BLUNDERBUSS" }
     else if wpn == WPN_SIPHON { "SODA SIPHON" }
     else if wpn == WPN_TOMMY { "CORK TOMMY" }
-    else { "REFLEX MALLET" }
+    else if wpn == WPN_MALLET { "REFLEX MALLET" }
+    else if wpn == WPN_SYRINGE { "BRASS SYRINGE" }
+    else { "BUGLE RAY-HORN" }
 }
 
 pub fn weapon_uv(wpn: u32) -> SpriteUv {
     if wpn == WPN_BLUNDERBUSS { UV_WPN_BLUNDERBUSS }
     else if wpn == WPN_SIPHON { UV_WPN_SIPHON }
     else if wpn == WPN_TOMMY { UV_WPN_TOMMY }
-    else { UV_WPN_MALLET }
+    else if wpn == WPN_MALLET { UV_WPN_MALLET }
+    else if wpn == WPN_SYRINGE { UV_WPN_SYRINGE }
+    else { UV_WPN_BUGLE }
 }
 
-pub fn room_kind_title(kind: u32) -> str {
-    if kind == ROOM_KIND_START { "01 ATRIUM PARLOR" }
+pub fn room_kind_title(kind: u32, floor: u32) -> str {
+    if kind == ROOM_KIND_START { floor_title(floor) }
     else if kind == ROOM_KIND_TREASURE { "SCOURGE VAULT" }
     else if kind == ROOM_KIND_SHOP { "APOTHECARY SHOP" }
     else if kind == ROOM_KIND_SHRINE { "GREED DICE SHRINE" }
-    else if kind == ROOM_KIND_BOSS { "DON CLOT CHAMBER" }
-    else { "ARTERIAL HALL" }
+    else if kind == ROOM_KIND_SECRET { "SECRET ALCOVE" }
+    else if kind == ROOM_KIND_BOSS {
+        if floor == 1 { "DON CLOT CHAMBER" }
+        else if floor == 2 { "DON CLOT MK.II LAIR" }
+        else { "HEART SANCTUARY" }
+    } else {
+        if floor == 1 { "ARTERIAL HALL" }
+        else if floor == 2 { "VEIN GALLERY" }
+        else { "VALVE CORRIDOR" }
+    }
 }
 
 pub fn cam2d_config() -> gota.camera.Camera2DConfig {
     gota.camera.Camera2DConfig {
         follow_omega: 10.0
-        lookahead_max: 54.0
-        lookahead_scale: 0.18
+        lookahead_max: 52.0
+        lookahead_scale: 0.16
         lookahead_omega: 11.0
         player_pad_x: 110.0
         player_pad_y: 84.0

@@ -37,7 +37,7 @@ pub fn State.update_music_loop(mut s: State) {
     } else {
         1.0
     }
-    let intense = s.mode == MODE_PLAY && (room.kind == ROOM_KIND_BOSS || s.collector_active)
+    let intense = s.mode == MODE_PLAY && (room.kind == ROOM_KIND_BOSS || s.collector_active || s.shopkeeper_aggro)
     let pitch: f32 = if intense { 1.04 } else { 1.0 }
     let gain = gota.math.clampf(s.settings.music_vol * 0.56 * duck, 0.0, 1.0)
     let _ = s.loops.set_slot(0, CUE_SOUNDTRACK, gain, pitch, 0.0)
@@ -159,6 +159,10 @@ pub fn input_key(mut s: State, code: u32, _mods: u32, down: u32, repeat: u32) {
         s.player.primary_wpn = WPN_TOMMY
     } else if code == 52 {
         s.player.primary_wpn = WPN_MALLET
+    } else if code == 53 {
+        s.player.primary_wpn = WPN_SYRINGE
+    } else if code == 54 {
+        s.player.primary_wpn = WPN_BUGLE
     }
 }
 

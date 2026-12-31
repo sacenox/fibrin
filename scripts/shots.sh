@@ -49,8 +49,10 @@ while [ "$i" -lt 50 ]; do
   i=$((i + 1))
 done
 
-for shot in title combat boss shop settings summary; do
-  OUT_FILE="build/gate2-${shot}.png"
+for pair in title:title combat:combat floor2:floor2 boss_finale:boss-finale shop:shop bestiary:bestiary summary:summary; do
+  shot="${pair%%:*}"
+  outname="${pair#*:}"
+  OUT_FILE="build/gate3-${outname}.png"
   tab eval "window.__gota.setShot('${shot}')" >/dev/null
   sleep 0.25
   tab screenshot "$OUT_FILE" >/dev/null

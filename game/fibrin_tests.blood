@@ -11,6 +11,7 @@ priv fn make_test_state() -> State {
         scourge: 0
         kills: 0
         reflected_shots: 0
+        secrets_found: 0
         elapsed: 0.0
         rng: 1
         run_seed: 1
@@ -32,15 +33,30 @@ priv fn make_test_state() -> State {
         swap_queued: false
         vp_w: 1280.0
         vp_h: 720.0
-        rooms: [EMPTY_ROOM_NODE; 8]
+        rooms: [EMPTY_ROOM_NODE; 12]
         room_count: 0
         current_room: 0
         doors_locked: false
         room_transition_cd: 0.0
+        shopkeeper_aggro: false
         collector_hunting: false
         collector_warning: 0.0
         collector_active: false
         treasure_taken_room: -1
+        bugle_active: false
+        bugle_tick_cd: 0.0
+        bugle_sfx_cd: 0.0
+        bugle_x0: 0.0
+        bugle_y0: 0.0
+        bugle_x1: 0.0
+        bugle_y1: 0.0
+        boss_beam_active: false
+        boss_beam_angle: 0.0
+        boss_beam_timer: 0.0
+        boss_beam_x0: 0.0
+        boss_beam_y0: 0.0
+        boss_beam_x1: 0.0
+        boss_beam_y1: 0.0
         toast_timer: 0.0
         toast_kind: 0
         boss_intro_t: 0.0
@@ -57,7 +73,7 @@ priv fn make_test_state() -> State {
         decals: gota.sprite.EMPTY_DECAL_RING_2D
         batch: gota.sprite.EMPTY_SPRITE_BATCH
         enemies: [EMPTY_ENEMY; 24]
-        bullets: [EMPTY_BULLET; 160]
+        bullets: [EMPTY_BULLET; 192]
         props: [EMPTY_PROP; 32]
         pickups: [EMPTY_PICKUP; 32]
         bombs: [EMPTY_BOMB; 12]
@@ -226,10 +242,10 @@ test "spatialhash2d bullet hit kills enemy and unlocks combat room doors" {
     s.load_room(combat_idx, -1)
     assert s.doors_locked
     s.clear_room_entities()
-    let eidx = s.spawn_enemy(ENEMY_GERM, 420.0, 312.0, false)
+    let eidx = s.spawn_enemy(ENEMY_GERM, 320.0, 220.0, false)
     assert eidx >= 0
     s.enemies[eidx.to_u64()].hp = 8.0
-    s.spawn_bullet(true, BULLET_MARIGOLD, 408.0, 312.0, 480.0, 0.0, 10.0, 15.0, 1.0, 0.0, false, 0)
+    let _ = s.spawn_bullet(true, BULLET_MARIGOLD, 308.0, 220.0, 480.0, 0.0, 10.0, 15.0, 1.0, 0.0, false, 0)
     for _ in 0u32..6u32 {
         s.step_fixed(SIM_DT)
     }
@@ -316,6 +332,7 @@ test "apothecary shop sells tonic and glowing scourge deal boosts damage" {
     assert s.interact_or_bomb()
     assert s.player.coins == 35
     assert s.player.hearts_half == 10
+    assert s.has_synergy(SYN_CHERRY_TONIC)
     assert s.shop_offers[0].sold
 
     s.player.body.x = s.shop_offers[3].x
@@ -323,6 +340,7 @@ test "apothecary shop sells tonic and glowing scourge deal boosts damage" {
     assert s.interact_or_bomb()
     assert s.shop_offers[3].sold
     assert s.player.damage_mult >= 1.49
+    assert s.player.primary_scourged
     assert s.scourge == 1
 }
 
@@ -346,7 +364,7 @@ test "greed dice shrine allows three rolls and exhausts cleanly" {
     assert !s.interact_or_bomb()
 }
 
-test "don clot transitions to phase 2 at 35pct hp gets possessed and ends run on defeat" {
+test "don clot floor 1 enters phase 2 gets possessed and spawns floor 2 portal" {
     let s = make_test_state()
     s.mode = MODE_PLAY
     let b_idx: u32 = 0
@@ -375,8 +393,248 @@ test "don clot transitions to phase 2 at 35pct hp gets possessed and ends run on
     assert s.enemies[boss_slot].phase == 1
     s.damage_enemy(boss_slot, 999.0, 0.0, 0.0)
     assert !s.enemies[boss_slot].active
+    let has_portal = false
+    for p in 0u64..MAX_PROPS {
+        if s.props[p].active && s.props[p].kind == PROP_PORTAL {
+            has_portal = true
+            break
+        }
+    }
+    assert has_portal
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5
+    assert s.interact_or_bomb()
+    assert s.floor == 2
+}
+
+test "all three floors generate connected graphs with secret room on floor 2" {
+    let s = make_test_state()
+    assert s.floor == 1
+    assert s.room_count == 8
+    assert s.room_reachable_count() == 8
+
+    s.advance_to_next_floor()
+    assert s.floor == 2
+    assert s.room_count == 10
+    assert s.room_reachable_count() == 10
+    let has_secret = false
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SECRET { has_secret = true }
+    }
+    assert has_secret
+
+    s.advance_to_next_floor()
+    assert s.floor == 3
+    assert s.room_count == 6
+    assert s.room_reachable_count() == 6
+}
+
+test "bomb blasts open floor 2 cracked secret room wall" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.advance_to_next_floor()
+    let host_idx: u32 = 0
+    let sdir: u32 = 0
+    let found = false
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].secret_dir >= 0 {
+            host_idx = i
+            sdir = s.rooms[i.to_u64()].secret_dir.to_u32()
+            found = true
+            break
+        }
+    }
+    assert found
+    s.load_room(host_idx, -1)
+    assert !s.rooms[host_idx.to_u64()].secret_open
+    let (wx, wy) = door_world_pos(sdir)
+    s.detonate_explosion(wx, wy, 108.0, 65.0, true)
+    assert s.rooms[host_idx.to_u64()].secret_open
+    assert s.secrets_found == 1
+}
+
+test "brass syringe sniper fires piercing needle through multiple enemies" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    s.player.body.x = 240.0
+    s.player.body.y = 312.0
+    s.player.aim_angle = 0.0
+    s.player.primary_wpn = WPN_SYRINGE
+    let e1 = s.spawn_enemy(ENEMY_THUG, 330.0, 312.0, false)
+    let e2 = s.spawn_enemy(ENEMY_THUG, 410.0, 312.0, false)
+    let hp1 = s.enemies[e1.to_u64()].hp
+    let hp2 = s.enemies[e2.to_u64()].hp
+    assert s.fire_weapon()
+    assert s.bullets[0].piercing
+    for _ in 0u32..32u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.enemies[e1.to_u64()].hp < hp1 - 30.0
+    assert s.enemies[e2.to_u64()].hp < hp2 - 30.0
+}
+
+test "bugle ray-horn continuous beam raycasts grid and damages enemies every 0.05s" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    s.player.body.x = 240.0
+    s.player.body.y = 312.0
+    s.player.aim_angle = 0.0
+    s.player.primary_wpn = WPN_BUGLE
+    let e1 = s.spawn_enemy(ENEMY_THUG, 420.0, 312.0, false)
+    let hp0 = s.enemies[e1.to_u64()].hp
+    s.bugle_tick_cd = 0.0
+    assert s.fire_weapon()
+    assert s.bugle_active
+    assert s.bugle_x1 > 800.0
+    assert s.bugle_x1 <= ROOM_PIXEL_W
+    assert s.enemies[e1.to_u64()].hp < hp0
+    let hp1 = s.enemies[e1.to_u64()].hp
+    for _ in 0u32..8u32 {
+        s.step_bugle_beam(SIM_DT)
+    }
+    assert s.enemies[e1.to_u64()].hp < hp1
+}
+
+test "plasma phantom teleports and fires wall-piercing plasma bolts" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    let ph = s.spawn_enemy(ENEMY_PHANTOM, 620.0, 300.0, false)
+    assert ph >= 0
+    s.enemies[ph.to_u64()].state_timer = 0.01
+    for _ in 0u32..50u32 {
+        s.step_fixed(SIM_DT)
+    }
+    let found_wp = false
+    for i in 0u64..MAX_BULLETS {
+        if s.bullets[i].active && s.bullets[i].wall_piercing {
+            found_wp = true
+            break
+        }
+    }
+    assert found_wp
+}
+
+test "shooting friendly shopkeeper triggers hostile shopkeeper aggro" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let shop_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SHOP {
+            shop_idx = i
+            break
+        }
+    }
+    s.load_room(shop_idx, -1)
+    assert !s.shopkeeper_aggro
+    let sk_idx: u64 = 0
+    let found = false
+    for i in 0u64..MAX_PROPS {
+        if s.props[i].active && s.props[i].kind == PROP_SHOPKEEPER {
+            sk_idx = i
+            found = true
+            break
+        }
+    }
+    assert found
+    s.damage_prop(sk_idx, 10.0)
+    assert s.shopkeeper_aggro
+    assert s.doors_locked
+    let mad_found = false
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_SHOPKEEPER_MAD {
+            mad_found = true
+            break
+        }
+    }
+    assert mad_found
+}
+
+test "don clot mk2 on floor 2 transitions cleanly through three phases" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.advance_to_next_floor()
+    let b_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_BOSS {
+            b_idx = i
+            break
+        }
+    }
+    s.load_room(b_idx, -1)
+    let boss_slot: u64 = 0
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_DON_CLOT {
+            boss_slot = i
+            break
+        }
+    }
+    assert s.enemies[boss_slot].phase == 0
+    s.damage_enemy(boss_slot, s.enemies[boss_slot].max_hp * 0.40, 0.0, 0.0)
+    assert s.enemies[boss_slot].phase == 1
+    s.damage_enemy(boss_slot, s.enemies[boss_slot].max_hp * 0.35, 0.0, 0.0)
+    assert s.enemies[boss_slot].phase == 2
+}
+
+test "scourge collector finale boss on floor 3 transitions phase 2 and triggers heart cleared victory" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.advance_to_next_floor()
+    s.advance_to_next_floor()
+    assert s.floor == 3
+    let b_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_BOSS {
+            b_idx = i
+            break
+        }
+    }
+    s.load_room(b_idx, -1)
+    let slot: u64 = 0
+    let found = false
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_COLLECTOR_BOSS {
+            slot = i
+            found = true
+            break
+        }
+    }
+    assert found
+    assert gota.math.absf(s.enemies[slot].max_hp - 300.0) < 0.1
+    assert s.enemies[slot].phase == 0
+    s.damage_enemy(slot, 165.0, 0.0, 0.0)
+    assert s.enemies[slot].phase == 1
+    s.damage_enemy(slot, 200.0, 0.0, 0.0)
+    assert !s.enemies[slot].active
     assert s.victory
+    assert s.floor == 3
     assert s.mode == MODE_SUMMARY
+}
+
+test "named scourges passive synergies and bestiary navigation work cleanly" {
+    let s = make_test_state()
+    assert active_scourge_name(0) == "PURE BLOOD"
+    assert active_scourge_name(1) == "OF GREED"
+    assert active_scourge_name(3) == "OF RISK"
+    assert active_scourge_name(5) == "OF BLOOD"
+    assert active_scourge_name(7) == "OF VEIL"
+    assert active_scourge_name(9) == "OF RAGE"
+
+    s.mode = MODE_PLAY
+    s.player.synergies = SYN_BOUNCY_RUBBER
+    s.player.primary_wpn = WPN_TOMMY
+    assert s.fire_weapon()
+    assert s.bullets[0].bounces == 2
+
+    s.mode = MODE_BESTIARY
+    s.prev_mode = MODE_TITLE
+    s.input.on_scancode(gota.input.KEY_ESC, true)
+    let cmd = [0u32; 2048]
+    let data = [0.0f32; 32768]
+    let _ = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    assert s.mode == MODE_TITLE
 }
 
 test "loopbank ducks music in title and shop boosts pitch in boss and mutes instantly" {
@@ -403,12 +661,12 @@ test "loopbank ducks music in title and shop boosts pitch in boss and mutes inst
     s.input.on_scancode(gota.input.KEY_M, true)
     let cmd = [0u32; 512]
     let data = [0.0f32; 4096]
-    s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    let _ = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
     assert s.sound.muted
     assert s.loops.muted
 }
 
-test "settings persistence roundtrip and all six shot presets emit clean commands" {
+test "settings persistence roundtrip and all eight shot presets emit clean commands" {
     let s = make_test_state()
     load_save(mut s, 0.45, 0.60, 0, 0, 9900)
     assert gota.math.absf(get_music_vol(s) - 0.45) < 0.001
@@ -418,12 +676,12 @@ test "settings persistence roundtrip and all six shot presets emit clean command
     assert get_best_score(s) == 9900
     assert is_save_dirty(s) == 0
 
-    let cmd = [0u32; 2048]
-    let data = [0.0f32; 32768]
-    for shot in 1u32..=6u32 {
+    let cmd = [0u32; 4096]
+    let data = [0.0f32; 65536]
+    for shot in 1u32..=8u32 {
         s.apply_shot_preset(shot)
         let n = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
         assert n > 10
-        assert n < 2048
+        assert n < 4096
     }
 }
