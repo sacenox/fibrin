@@ -1,24 +1,36 @@
 namespace fibrin_native
 
-test "cli parser handles display audio shot frames dump-png and vsync flags" {
+test "cli parser handles display mode audio shot frames dump-png and vsync flags" {
     let args = [
         "--display", "wayland",
+        "--borderless",
         "--audio", "null",
         "--shot", "combat",
         "--frames", "12",
         "--dump-png", "build/out.png",
+        "--assets", "web",
         "--width", "1920",
         "--height", "1080",
     ]
     let cfg = parse_cli(args)?
     assert cfg.display is .Wayland
+    assert cfg.display_mode is .Borderless
     assert cfg.audio is .Null
     assert cfg.shot == fibrin.SHOT_COMBAT
     assert cfg.frames == 12u64
     assert cfg.dump_png == "build/out.png"
+    assert cfg.asset_dir == "web"
     assert cfg.width == 1920u32
     assert cfg.height == 1080u32
     assert !cfg.vsync
+
+    let win_cfg = parse_cli(["--display", "win32", "--fullscreen", "--audio", "wasapi"])?
+    assert win_cfg.display is .Win32
+    assert win_cfg.display_mode is .Fullscreen
+    assert win_cfg.audio is .Wasapi
+
+    let mode_cfg = parse_cli(["--mode", "windowed"])?
+    assert mode_cfg.display_mode is .Windowed
 }
 
 test "cli shot parser resolves all presets and rejects unknown names" {
@@ -35,23 +47,33 @@ test "cli shot parser resolves all presets and rejects unknown names" {
     assert bad is .Err(_)
 }
 
-test "xdg save path honors XDG_STATE_HOME and falls back to HOME" {
-    provide { std.sys.Env.Test } {
-        std.sys.Env.Test.set("HOME", "/tmp/fibrin-home")
-        match resolve_save_path() {
-            .Some(p) => assert p == "/tmp/fibrin-home/.local/state/fibrin/save.json"
-            .None => assert false
+test "save path resolves across Linux XDG and Windows LOCALAPPDATA" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("fibrin_save_path_")?
+        let dir = tmp.keep()
+        defer {
+            let _ = try std.sys.Fs.remove_tree(dir)
         }
-        std.sys.Env.Test.set("XDG_STATE_HOME", "/tmp/fibrin-xdg")
-        match resolve_save_path() {
-            .Some(p) => assert p == "/tmp/fibrin-xdg/fibrin/save.json"
-            .None => assert false
+        provide { std.sys.Env.Test } {
+            match std.os.target() {
+                .Windows => std.sys.Env.Test.set("LOCALAPPDATA", dir)
+                _ => std.sys.Env.Test.set("XDG_STATE_HOME", dir)
+            }
+            match resolve_save_path() {
+                .Some(p) => assert p == std.path.join(std.path.join(dir, "fibrin"), "save.json")
+                .None => assert false
+            }
         }
     }
 }
 
 test "save json encodes decodes and round-trips through temp file" {
     provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("fibrin_save_rt_")?
+        let dir = tmp.keep()
+        defer {
+            let _ = try std.sys.Fs.remove_tree(dir)
+        }
         let orig = SaveData {
             music_vol: 0.625f32
             sfx_vol: 0.900f32
@@ -59,7 +81,7 @@ test "save json encodes decodes and round-trips through temp file" {
             grain: true
             best_score: 18420
         }
-        let path = "/tmp/fibrin-native-test-save/save.json"
+        let path = std.path.join(std.path.join(dir, "nested"), "save.json")
         write_save_file(path, orig)?
         match load_save_file(path) {
             .Some(loaded) => {
@@ -71,7 +93,22 @@ test "save json encodes decodes and round-trips through temp file" {
             }
             .None => assert false
         }
-        let _ = try std.sys.Fs.remove_os(std.path.OsPath.from_str(path))
+        let updated = SaveData {
+            music_vol: 0.500f32
+            sfx_vol: 0.750f32
+            shake: true
+            grain: false
+            best_score: 25000
+        }
+        write_save_file(path, updated)?
+        match load_save_file(path) {
+            .Some(loaded) => {
+                assert loaded.best_score == 25000
+                assert loaded.shake
+                assert !loaded.grain
+            }
+            .None => assert false
+        }
     }
 }
 

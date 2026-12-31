@@ -28,26 +28,11 @@ priv fn fmt_f32_3(v: f32) -> str {
     "$whole.$d1$d2$d3"
 }
 
-pub fn resolve_save_path() -> Option<str> needs { std.sys.Env } {
-    match std.sys.Env.var("XDG_STATE_HOME") {
-        .Some(v) => {
-            let t = v.trim()
-            if t.len() > 0u64 {
-                return .Some(std.path.join(t, "fibrin/save.json"))
-            }
-        }
-        .None => {}
+pub fn resolve_save_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match (try gota.native_host.xdg_state_path("fibrin", "save.json")) {
+        .Ok(p) => .Some(move p)
+        .Err(_) => .None
     }
-    match std.sys.Env.var("HOME") {
-        .Some(h) => {
-            let t = h.trim()
-            if t.len() > 0u64 {
-                return .Some(std.path.join(t, ".local/state/fibrin/save.json"))
-            }
-        }
-        .None => {}
-    }
-    .None
 }
 
 pub fn encode_save_json(d: SaveData) -> str {
@@ -101,15 +86,10 @@ pub fn decode_save_json(bytes: [u8]) -> Option<SaveData> {
 }
 
 priv fn save_parent_dir(path: str) -> str {
-    let parts = path.split("/")
-    if parts.len() <= 1u64 {
-        return ""
+    match (try std.path.parent(path)) {
+        .Ok(p) => p
+        .Err(_) => ""
     }
-    let dirs: Vec<str> = []
-    for i in 0u64..(parts.len() - 1u64) {
-        dirs.push(parts[i].clone())
-    }
-    std.text.join(dirs, "/")
 }
 
 pub fn load_save_file(path: str) -> Option<SaveData> needs { std.sys.Fs } {

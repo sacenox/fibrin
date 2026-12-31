@@ -1,15 +1,10 @@
 namespace fibrin_native
 
 priv fn parent_dir(path: str) -> str {
-    let parts = path.split("/")
-    if parts.len() <= 1u64 {
-        return ""
+    match (try std.path.parent(path)) {
+        .Ok(p) => p
+        .Err(_) => ""
     }
-    let dirs: Vec<str> = []
-    for i in 0u64..(parts.len() - 1u64) {
-        dirs.push(parts[i].clone())
-    }
-    std.text.join(dirs, "/")
 }
 
 priv fn fmt_f64_1(v: f64) -> str {
@@ -19,8 +14,20 @@ priv fn fmt_f64_1(v: f64) -> str {
     "$whole.$frac"
 }
 
-pub fn resolve_web_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+pub fn resolve_web_dir(override_dir: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if override_dir.len() > 0u64 && std.sys.Fs.exists(std.path.join(override_dir, "textures/font-sdf.png"))? {
+        return override_dir.clone()
+    }
     match std.sys.Env.var("FIBRIN_ASSET_DIR") {
+        .Some(v) => {
+            let t = v.trim()
+            if t.len() > 0u64 && std.sys.Fs.exists(std.path.join(t, "textures/font-sdf.png"))? {
+                return t.clone()
+            }
+        }
+        .None => {}
+    }
+    match std.sys.Env.var("GOTA_ASSET_DIR") {
         .Some(v) => {
             let t = v.trim()
             if t.len() > 0u64 && std.sys.Fs.exists(std.path.join(t, "textures/font-sdf.png"))? {
@@ -330,6 +337,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
         resizable: true
         vsync: cfg.vsync
         backend: cfg.display
+        display_mode: cfg.display_mode
     })?
     defer win.close()
 
@@ -339,7 +347,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
     let r2d = gota.native_host.Renderer2D.create(ctx.gl, win.fb_width(), win.fb_height())?
     defer r2d.destroy(ctx.gl)
 
-    let web_dir = resolve_web_dir()?
+    let web_dir = resolve_web_dir(cfg.asset_dir)?
     upload_all_textures(mut r2d, ctx.gl, web_dir)?
     let sfx_clips = load_all_sfx(web_dir)?
 
@@ -361,7 +369,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
     std.sys.Stdio.write_out("GPU Renderer: ${info.renderer}\n")?
     std.sys.Stdio.write_out("GL Version: ${info.version}\n")?
 
-    let save_path = resolve_save_path()
+    let save_path: Option<str> = if cfg.shot == fibrin.SHOT_NONE { resolve_save_path() } else { .None }
     let state = new_fibrin_state()
     if cfg.shot == fibrin.SHOT_NONE {
         match save_path {
@@ -631,7 +639,7 @@ pub fn main() -> u8 {
 
         if cfg.show_help {
             return try {
-                std.sys.Stdio.write_out("Usage: fibrin-native [--display auto|wayland|x11|headless] [--audio auto|pulse|alsa|null] [--shot title|combat|floor2|boss_finale|shop|bestiary|summary|settings] [--frames N] [--dump-png <path>] [--width W] [--height H] [--vsync|--no-vsync]\n")?
+                std.sys.Stdio.write_out("Usage: fibrin-native [--display auto|wayland|x11|win32|headless] [--windowed|--borderless|--fullscreen|--mode windowed|borderless|fullscreen] [--audio auto|pulse|alsa|wasapi|null] [--shot title|combat|floor2|boss_finale|shop|bestiary|summary|settings] [--frames N] [--dump-png <path>] [--assets <dir>] [--width W] [--height H] [--vsync|--no-vsync]\n")?
                 0u8
             } catch {
                 std.sys.IoError { .. } => 1u8
