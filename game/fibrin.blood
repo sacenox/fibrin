@@ -1,0 +1,80 @@
+namespace fibrin
+
+pub const SIM_HZ: f32 = 120.0
+pub const SIM_DT: f32 = 1.0 / SIM_HZ
+pub const MAX_SCOURGE: u32 = 10
+pub const DODGE_IFRAME_SEC: f32 = 0.25
+pub const SHERIFF_SPEED: f32 = 240.0
+
+@repr(C)
+pub struct State {
+    pub floor: u32
+    pub hearts_half: u32
+    pub max_hearts_half: u32
+    pub scourge: u32
+    pub score: i32
+    pub elapsed: f32
+    pub dodge_timer: f32
+    pub pos: gota.math.Vec3
+}
+
+pub fn State.init(mut s: State) {
+    s.floor = 1
+    s.hearts_half = 12
+    s.max_hearts_half = 12
+    s.scourge = 0
+    s.score = 0
+    s.elapsed = 0.0
+    s.dodge_timer = 0.0
+    s.pos = gota.math.ZERO
+}
+
+pub fn scourge_multiplier(scourge: u32) -> f32 {
+    let clamped = if scourge > MAX_SCOURGE { MAX_SCOURGE } else { scourge }
+    1.0 + clamped.to_f32() * 0.1
+}
+
+pub fn State.add_scourge(mut s: State, amount: u32) {
+    let next = s.scourge + amount
+    s.scourge = if next > MAX_SCOURGE { MAX_SCOURGE } else { next }
+}
+
+pub fn State.start_dodge(mut s: State) {
+    s.dodge_timer = DODGE_IFRAME_SEC
+}
+
+pub fn State.is_invulnerable(s: State) -> bool {
+    s.dodge_timer > 0.0
+}
+
+pub fn State.step(mut s: State, move_x: f32, move_y: f32, dt: f32) {
+    let safe_dt = if dt < 0.0 { 0.0 } else { dt }
+    s.elapsed = s.elapsed + safe_dt
+    if s.dodge_timer > safe_dt {
+        s.dodge_timer = s.dodge_timer - safe_dt
+    } else {
+        s.dodge_timer = 0.0
+    }
+    let delta = gota.math.vec3(move_x * SHERIFF_SPEED * safe_dt, move_y * SHERIFF_SPEED * safe_dt, 0.0)
+    s.pos = gota.math.vec3(s.pos.x + delta.x, s.pos.y + delta.y, 0.0)
+}
+
+@export("fibrin_init")
+pub fn init(mut s: State) {
+    s.init()
+}
+
+@export("fibrin_step")
+pub fn step(mut s: State, move_x: f32, move_y: f32, dt: f32) {
+    s.step(move_x, move_y, dt)
+}
+
+@export("fibrin_get_floor")
+pub fn get_floor(s: State) -> u32 {
+    s.floor
+}
+
+@export("fibrin_get_scourge")
+pub fn get_scourge(s: State) -> u32 {
+    s.scourge
+}

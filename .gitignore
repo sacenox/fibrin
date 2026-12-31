@@ -1,0 +1,7 @@
+build/
+build/**/*.wav
+.blood/
+.blood-cache/
+node_modules/
+web/fibrin.wasm
+.DS_Store

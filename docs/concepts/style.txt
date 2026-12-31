@@ -1,0 +1,42 @@
+FIBRIN — 1930s Fleischer Technicolor Bloodstream Art Direction & Style Spec
+
+Core Aesthetic:
+- Authentic 1930s Fleischer Studios / Cuphead Technicolor rubber-hose cartoon set inside a living bloodstream.
+- Warm hand-painted gouache organic vessel arenas framed by curved rose-pink walls, dark arterial archways, riveted brass soda-fountain pipes, turquoise plasma puddles, and bouncy red blood cell cushions.
+- Crisp dark-ink outlines, exaggerated rubber-hose squash-and-stretch silhouettes, and vintage Technicolor warmth with high foreground-vs-background readability for 120 Hz twin-stick bullet-hell combat.
+
+Locked Color Palette:
+- Warm Rose-Pink Bloodstream Floor:  #e9988f sunlit center to #c96f6b shaded periphery
+- Organic Vessel Wall Coral:         #d66d66 highlights, #a54242 mid-folds, #5c1e24 deep arterial archway hollows
+- Heavy Cartoon Ink Linework:        #231715 warm sepia-black outlines (never cold sterile #000000)
+- Brass Soda-Fountain Pipes & Trim:  #d9a54c burnished brass, #f5d68a specular glint, #7a4e1d dark patina
+- Turquoise Plasma Puddles:          #7fd4d8 glowing pools with #b7f2f0 foam rims
+- Red Blood Cell Cushions:           #cc2b2b cherry-red biconcave discs with #f27c72 rim gloss
+- Vintage Parchment & Cream:         #f4e5c8 parchment cards, #fff7e6 Sheriff white-blood-cell body, #3d2a20 inked typography
+- Comic Bullet & VFX Accents:        #ffd24c marigold teardrops, #5be4ff turquoise orbs, #ff4d6d cherry pearls, #6c2bd9/#1c1026 violet-black Scourged bullets
+
+Cast & Bosses:
+- Hero — White Blood Cell Sheriff: puffy cream corpuscle body, pie-cut cartoon eyes, brown cowboy hat, gleaming sheriff star badge, rubber-hose limbs with brown boots, squash-and-stretch bounce run and tucked dodge-roll.
+- Enemies:
+  1. Germ Gangster (spiky green germ in brown fedora & pinstripe vest wielding a cork tommy-gun)
+  2. Virus Octopus (violet rubber-hose cephalopod firing spiral bubble rings)
+  3. Cholesterol Thug (yellow cigar-chomping bruiser in bowler hat tossing lit cartoon bombs and dashing)
+  4. Plague Phonograph (brass-horn gramophone turret blasting 8-way sound-wave rings)
+  5. Plasma Phantom (wall-piercing teleporting caster)
+- Bosses:
+  1. Don Clot: crimson-faced mafia kingpin in burgundy pinstripe suit & fedora, chomping a glowing cigar — multi-phase homing clot-skulls, jump-slam dual rings, and enraged ember spirals.
+  2. The Scourge Collector: sinister top-hat shadow phantom with glowing red eyes, grinning fangs, and swirling crimson aura who stalks greedy players across rooms and possesses Don Clot.
+
+Arsenal & Props:
+- 6 Cartoon Weapons: Bubble Blunderbuss, Soda-Siphon Revolver, Cork Tommy, Brass Syringe Sniper, Bugle Ray-Horn (continuous sweeping beam), Doctor's Reflex Mallet (melee arc reflecting enemy bullets at 2x damage).
+- Interactive Props: bouncy Red Blood Cell Cushions, destructible Wooden Plasma Crates, 0.5s-fuse Pressurized Nitro-Kegs, Greed Dice Shrine, Apothecary Shopkeeper, and heart/coin/key/bomb pickups.
+
+Comic Readability & HUD Rules:
+- Instant Bullet-Hell Contrast: bright luminous bullets with crisp dark ink outlines and trailing tails pop cleanly over warm rose-pink gouache floors; Scourged projectiles use dark violet-black cores with bright magenta-crimson rims.
+- Onomatopoeia Bursts: punchy hand-lettered "POP!", "BANG!", and "ZAP!" comic speech-burst clouds punctuate kills, explosions, and mallet reflections without obscuring active enemy bullets.
+- Artisanal Vintage HUD (Zero DOM): smiling blood-drop hearts, brass-framed Sheriff portrait, Scourge skull meter, folded-parchment room minimap, brass pressure-gauge weapon panel, and "EXTRA! EXTRA! DAILY CORPUSCLE" newspaper run-summary slip rendered entirely in WebGL2 via gota.ui.
+
+Reference Plates in docs/concepts/:
+- 01-gameplay-corpuscle-pop.jpg   Primary gameplay view: rose-pink bloodstream arena, brass soda-fountain pipes, turquoise plasma puddles, RBC cushions, Sheriff firing Bubble Blunderbuss, comic "POP!"/"BANG!" bursts, and vintage HUD
+- 02-cast-weapons-bosses.jpg      Production sheet: White Blood Cell Sheriff animation poses, 5 enemies, Don Clot, The Scourge Collector, 6 cartoon weapons, and props/shrines
+- 03-hud-menus.jpg                UI, HUD & menu concept sheet: Title Card, In-Game HUD layout, Shop & Scourge Deal shrine, and "EXTRA! EXTRA!" Run Summary slip
