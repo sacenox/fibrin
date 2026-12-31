@@ -1,0 +1,9 @@
+{
+  "commit": "5c2fba46176edf46e77c58a08a658f35474ee60f",
+  "files": [
+    "audio.js",
+    "glb.js",
+    "gpu.js",
+    "shell.js"
+  ]
+}

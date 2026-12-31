@@ -1,13 +1,102 @@
 Lock {
   deps: [
     LockedDep {
+      name: "gota.audio"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:e832b0c1a8f9e9a408bceddc6ec57a8d5a5864516695421ef4cb8b5f68eb9735"
+      path: "pkg/audio"
+      deps: ["gota.math"]
+    }
+    LockedDep {
+      name: "gota.camera"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:b69579717892fd5aa664f48f0349bdda24da559f292b37e42aa71ffa58ad5c97"
+      path: "pkg/camera"
+      deps: ["gota.math", "gota.render"]
+    }
+    LockedDep {
+      name: "gota.font"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:4cfb7ba379bdb4a9c61d054256438fed388d64ffad1a2239d2750bfba3fc3c6f"
+      path: "pkg/font"
+      deps: ["gota.math", "gota.render"]
+    }
+    LockedDep {
+      name: "gota.input"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:0c168ae0d5489eb454e4bfe81b72e3df4f3a91c17a1301e4a7338ff8255c187e"
+      path: "pkg/input"
+    }
+    LockedDep {
       name: "gota.math"
       url: "https://github.com/sacenox/gota.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.5.0"
-      commit: "e1de63f7b718ddab02d290c48bad9b902943564a"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
       hash: "blake3:e2b6824f986c4d67cb634d239797f953b8067b5791ffc3535981e719e7b7cdee"
       path: "pkg/math"
+    }
+    LockedDep {
+      name: "gota.physics"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:8824aabfebe3d0fe6f6dc7c8dc089b2acae3307f3d85ee006947e63bc6f576d7"
+      path: "pkg/physics"
+      deps: ["gota.math"]
+    }
+    LockedDep {
+      name: "gota.render"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:18e4d75c28fd497c046756cb1c86eef5c7255561f3f4d3301e0216315a8f1412"
+      path: "pkg/render"
+      deps: ["gota.audio", "gota.math"]
+    }
+    LockedDep {
+      name: "gota.sprite"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:4127fb549b07d013addea67927070dbe8f9238f77066f536c0a2f77b754c6dcc"
+      path: "pkg/sprite"
+      deps: ["gota.math", "gota.render"]
+    }
+    LockedDep {
+      name: "gota.ui"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:1f6aa0f2284de9cfb746edcb86ba02c6e470a65836c850c051d344c75714b064"
+      path: "pkg/ui"
+      deps: ["gota.font", "gota.math", "gota.render"]
+    }
+    LockedDep {
+      name: "gota.vfx"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.6.0"
+      commit: "5c2fba46176edf46e77c58a08a658f35474ee60f"
+      hash: "blake3:2e54c728abad91fde8cd251a4debc0eb4aad81162aa43581629914eb6d16bcc4"
+      path: "pkg/vfx"
+      deps: ["gota.math", "gota.render"]
     }
   ]
 }
