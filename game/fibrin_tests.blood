@@ -1140,3 +1140,20 @@ test "v3 2048 atlases and dedicated TEX_TITLE_SHERIFF UVs are valid and emitted 
     }
     assert found_title_sheriff
 }
+
+test "start room toast title stays distinct from floor title and esc clears settings shot freeze" {
+    for fl in 1u32..=MAX_FLOORS {
+        assert room_kind_title(ROOM_KIND_START, fl) != floor_title(fl)
+    }
+    let s = make_test_state()
+    s.apply_shot_preset(SHOT_SETTINGS)
+    assert s.shot_mode == SHOT_SETTINGS
+    assert s.mode == MODE_SETTINGS
+    assert s.prev_mode == MODE_PLAY
+    s.input.on_scancode(gota.input.KEY_ESC, true)
+    let cmd = [0u32; 4096]
+    let data = [0.0f32; 65536]
+    let _ = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    assert s.mode == MODE_PLAY
+    assert s.shot_mode == SHOT_NONE
+}

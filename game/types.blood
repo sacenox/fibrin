@@ -681,7 +681,11 @@ pub fn weapon_uv(wpn: u32) -> SpriteUv {
 }
 
 pub fn room_kind_title(kind: u32, floor: u32) -> str {
-    if kind == ROOM_KIND_START { floor_title(floor) }
+    if kind == ROOM_KIND_START {
+        if floor == 1 { "ENTRY PARLOR" }
+        else if floor == 2 { "VEIN ENTRY" }
+        else { "VALVE FOYER" }
+    }
     else if kind == ROOM_KIND_TREASURE { "SCOURGE VAULT" }
     else if kind == ROOM_KIND_SHOP { "APOTHECARY SHOP" }
     else if kind == ROOM_KIND_SHRINE { "GREED DICE SHRINE" }

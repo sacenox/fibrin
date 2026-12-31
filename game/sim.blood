@@ -2142,6 +2142,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
 
     if shot_id == SHOT_SETTINGS {
         s.apply_shot_preset(SHOT_COMBAT)
+        s.shot_mode = SHOT_SETTINGS
         s.prev_mode = MODE_PLAY
         s.mode = MODE_SETTINGS
         return
@@ -2149,6 +2150,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
 
     if shot_id == SHOT_SUMMARY {
         s.apply_shot_preset(SHOT_BOSS_FINALE)
+        s.shot_mode = SHOT_SUMMARY
         s.victory = true
         s.floor = 3
         s.score = 26450

@@ -1821,6 +1821,7 @@ priv fn State.emit_settings_ui(
         let b2_r = btn_row.grid_cell(3, 1, 1, 0, 10.0 * sc, 0.0)
         let b3_r = btn_row.grid_cell(3, 1, 2, 0, 10.0 * sc, 0.0)
         if draw_vintage_button(mut w, mut cmd, mut data, b1_r, "RESUME", 17.0 * sc, ptr, true).clicked {
+            s.shot_mode = SHOT_NONE
             s.mode = MODE_PLAY
         }
         if draw_vintage_button(mut w, mut cmd, mut data, b2_r, "RESTART", 17.0 * sc, ptr, false).clicked {

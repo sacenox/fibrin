@@ -70,6 +70,9 @@ pub fn State.step_frame(
             s.prev_mode = MODE_PLAY
             s.mode = MODE_PAUSE
         } else if s.mode == MODE_PAUSE || s.mode == MODE_SETTINGS || s.mode == MODE_BESTIARY {
+            if s.prev_mode == MODE_PLAY {
+                s.shot_mode = SHOT_NONE
+            }
             s.mode = s.prev_mode
         }
     }
