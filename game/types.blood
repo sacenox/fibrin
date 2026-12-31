@@ -536,7 +536,7 @@ pub struct State {
     pub run_seed: u32
     pub save_dirty: bool
     pub shot_mode: u32
-    pub active_slider: u32
+    pub ui_drag: gota.ui.UiDragState
     pub casing_head: u32
 
     pub clock: gota.physics.FixedClock

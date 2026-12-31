@@ -16,11 +16,11 @@ const SHOT_IDS = {
 
 const TEXTURES = [
   { id: 1, url: 'textures/actors.png' },
-  { id: 2, url: 'textures/actors_normal.png' },
+  { id: 2, url: 'textures/actors_normal.png', normal: true },
   { id: 3, url: 'textures/weapons_props.png' },
-  { id: 4, url: 'textures/weapons_props_normal.png' },
+  { id: 4, url: 'textures/weapons_props_normal.png', normal: true },
   { id: 5, url: 'textures/tiles_env.png' },
-  { id: 6, url: 'textures/tiles_env_normal.png' },
+  { id: 6, url: 'textures/tiles_env_normal.png', normal: true },
   { id: 7, url: 'textures/vfx_ui.png' },
 ];
 
@@ -73,8 +73,6 @@ function saveState(blood, statePtr) {
   blood.fibrin_clear_save_dirty?.(statePtr);
 }
 
-let lastMuted = null;
-
 bootGame({
   wasmUrl: 'fibrin.wasm',
   ffiPrefix: 'fibrin',
@@ -93,13 +91,6 @@ bootGame({
     const shot = params.get('shot');
     if (shot && SHOT_IDS[shot]) {
       blood.fibrin_set_shot?.(statePtr, SHOT_IDS[shot]);
-    }
-  },
-  onFrame: ({ blood, statePtr, audio }) => {
-    const muted = Boolean(blood.fibrin_is_muted?.(statePtr));
-    if (muted !== lastMuted) {
-      lastMuted = muted;
-      audio?.setMuted?.(muted);
     }
   },
   debugHooks: ({ blood, statePtr }) => ({

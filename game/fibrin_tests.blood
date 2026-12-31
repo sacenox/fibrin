@@ -29,7 +29,7 @@ priv fn make_test_state() -> State {
         ptr_down: false
         ptr_pressed: false
         ptr_released: false
-        active_slider: 0
+        ui_drag: gota.ui.EMPTY_UI_DRAG_STATE
         rmb_pressed: false
         swap_queued: false
         vp_w: 1280.0
@@ -1032,4 +1032,51 @@ test "reserved player bullet slots per-weapon scourge and casing ring overwrite 
     }
     assert s.casings[0].active
     assert s.casings[0].x > 140.0
+}
+
+test "wall corner and edge orientation flags match nw ne sw se and outer rims" {
+    assert wall_corner_flags(0, 0, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_NONE
+    assert wall_corner_flags(ROOM_W - 1, 0, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_FLIP_H
+    assert wall_corner_flags(0, ROOM_H - 1, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_FLIP_V
+    assert wall_corner_flags(ROOM_W - 1, ROOM_H - 1, ROOM_W, ROOM_H) == (gota.sprite.SPRITE_FLAG_FLIP_H | gota.sprite.SPRITE_FLAG_FLIP_V)
+
+    assert wall_edge_flags(5, 0, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_NONE
+    assert wall_edge_flags(5, ROOM_H - 1, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_FLIP_V
+    assert wall_edge_flags(0, 5, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_NONE
+    assert wall_edge_flags(ROOM_W - 1, 5, ROOM_W, ROOM_H) == gota.sprite.SPRITE_FLAG_FLIP_H
+}
+
+test "weapon aim flip_v keeps guns upright when aiming left and bomb wobble stays clamped upright" {
+    assert !weapon_aim_flip_v(0.0)
+    assert !weapon_aim_flip_v(0.75)
+    assert !weapon_aim_flip_v(-0.75)
+    assert weapon_aim_flip_v(gota.math.PI)
+    assert weapon_aim_flip_v(2.2)
+    assert weapon_aim_flip_v(-2.2)
+
+    for k in 0u32..120u32 {
+        let t = k.to_f32() * 0.05
+        let rot = bomb_wobble_rot(t)
+        assert rot >= -0.25 && rot <= 0.25
+    }
+}
+
+test "step_frame emits CMD_AUDIO_MUTE synced to sound mute toggle" {
+    let s = make_test_state()
+    let cmd = [0u32; 4096]
+    let data = [0.0f32; 65536]
+    s.input.on_scancode(gota.input.KEY_M, true)
+    let n = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    let found_mute = false
+    let i: u64 = 0
+    while i + 2 < n.to_u64() {
+        let op = cmd[i]
+        let argc = cmd[i + 1].to_u64()
+        if op == gota.render.CMD_AUDIO_MUTE && argc >= 1 && cmd[i + 2] == 1 {
+            found_mute = true
+            break
+        }
+        i += 2 + argc
+    }
+    assert found_mute
 }

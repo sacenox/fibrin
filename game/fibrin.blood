@@ -9,7 +9,7 @@ pub fn State.init(mut s: State) {
     s.best_score = 0
     s.save_dirty = false
     s.shot_mode = SHOT_NONE
-    s.active_slider = 0
+    s.ui_drag = gota.ui.UiDragState.new()
     s.casing_head = 0
     s.input = gota.input.InputState.new()
     s.sound = gota.audio.SoundQueue.new()
@@ -95,6 +95,7 @@ pub fn State.step_frame(
 
     let w = gota.render.CmdWriter.new()
     s.render_frame(mut w, mut cmd, mut data, s.vp_w, s.vp_h)
+    w.emit_audio_mute(mut cmd, s.sound.muted)
     let _ = w.emit_sound_queue(mut cmd, mut data, mut s.sound)
     let _ = w.emit_loop_bank(mut cmd, mut data, s.loops)
 
@@ -196,7 +197,6 @@ pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel
         if button == 0 {
             s.ptr_down = false
             s.ptr_released = true
-            s.active_slider = 0
         }
     } else if kind == 4 {
         if ffi_is_finite(wheel) && gota.math.absf(wheel) > 0.1 {

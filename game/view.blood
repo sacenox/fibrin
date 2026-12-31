@@ -1,5 +1,34 @@
 namespace fibrin
 
+pub fn wall_corner_flags(tx: u32, ty: u32, room_w: u32, room_h: u32) -> u32 {
+    let f: u32 = gota.sprite.SPRITE_FLAG_NONE
+    if tx == room_w - 1 {
+        f = f | gota.sprite.SPRITE_FLAG_FLIP_H
+    }
+    if ty == room_h - 1 {
+        f = f | gota.sprite.SPRITE_FLAG_FLIP_V
+    }
+    f
+}
+
+pub fn wall_edge_flags(tx: u32, ty: u32, room_w: u32, room_h: u32) -> u32 {
+    if ty == room_h - 1 {
+        return gota.sprite.SPRITE_FLAG_FLIP_V
+    }
+    if tx == room_w - 1 {
+        return gota.sprite.SPRITE_FLAG_FLIP_H
+    }
+    gota.sprite.SPRITE_FLAG_NONE
+}
+
+pub fn weapon_aim_flip_v(aim_angle: f32) -> bool {
+    gota.math.cosf(aim_angle) < 0.0
+}
+
+pub fn bomb_wobble_rot(t: f32) -> f32 {
+    gota.math.clampf(gota.math.sinf(t * 14.0) * 0.18, -0.25, 0.25)
+}
+
 priv fn push_uv_sprite(
     mut batch: gota.sprite.SpriteBatch,
     uv: SpriteUv,
@@ -20,9 +49,7 @@ priv fn push_uv_sprite(
     sort_key: f32,
 ) {
     let w = h * uv.aspect
-    let u0 = if flip_x { uv.u1 } else { uv.u0 }
-    let u1 = if flip_x { uv.u0 } else { uv.u1 }
-    let _ = batch.push(gota.sprite.SpriteItem {
+    let item = gota.sprite.SpriteItem {
         x
         y
         z_hop
@@ -31,9 +58,9 @@ priv fn push_uv_sprite(
         rot
         pivot_x
         pivot_y
-        u0
+        u0: uv.u0
         v0: uv.v0
-        u1
+        u1: uv.u1
         v1: uv.v1
         r
         g
@@ -44,17 +71,60 @@ priv fn push_uv_sprite(
         normal_tex_id: uv.norm
         flags
         sort_key
+    }.with_flip(flip_x, false)
+    let _ = batch.push(item)
+}
+
+priv fn push_tile_cell(
+    mut batch: gota.sprite.SpriteBatch,
+    uv: SpriteUv,
+    tx: u32,
+    ty: u32,
+    inset: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    flags: u32,
+    sort_key: f32,
+) {
+    let x0 = tx.to_f32() * TILE_SIZE
+    let y0 = ty.to_f32() * TILE_SIZE
+    let x1 = (tx + 1).to_f32() * TILE_SIZE
+    let y1 = (ty + 1).to_f32() * TILE_SIZE
+    let _ = batch.push(gota.sprite.SpriteItem {
+        x: x0
+        y: y0
+        z_hop: 0.0
+        w: x1 - x0
+        h: y1 - y0
+        rot: 0.0
+        pivot_x: 0.0
+        pivot_y: 0.0
+        u0: uv.u0 + inset
+        v0: uv.v0 + inset
+        u1: uv.u1 - inset
+        v1: uv.v1 - inset
+        r
+        g
+        b
+        a
+        flash_mix: 0.0
+        tex_id: uv.tex
+        normal_tex_id: uv.norm
+        flags
+        sort_key
     })
 }
 
-priv fn push_tile_uv(
+priv fn push_tile_overlay(
     mut batch: gota.sprite.SpriteBatch,
     uv: SpriteUv,
-    x: f32,
-    y: f32,
+    cx: f32,
+    cy: f32,
     w: f32,
     h: f32,
-    rot: f32,
+    inset: f32,
     r: f32,
     g: f32,
     b: f32,
@@ -63,18 +133,18 @@ priv fn push_tile_uv(
     sort_key: f32,
 ) {
     let _ = batch.push(gota.sprite.SpriteItem {
-        x
-        y
+        x: cx
+        y: cy
         z_hop: 0.0
         w
         h
-        rot
+        rot: 0.0
         pivot_x: 0.5
         pivot_y: 0.5
-        u0: uv.u0
-        v0: uv.v0
-        u1: uv.u1
-        v1: uv.v1
+        u0: uv.u0 + inset
+        v0: uv.v0 + inset
+        u1: uv.u1 - inset
+        v1: uv.v1 - inset
         r
         g
         b
@@ -702,8 +772,9 @@ priv fn State.emit_world_2d(
     }
 
     let flicker = 0.84 + 0.05 * gota.math.sinf(s.elapsed * 7.5)
-    let lantern_xs = [2.5 * TILE_SIZE, 16.5 * TILE_SIZE, 2.5 * TILE_SIZE, 16.5 * TILE_SIZE]
-    let lantern_ys = [1.05 * TILE_SIZE, 1.05 * TILE_SIZE, 11.8 * TILE_SIZE, 11.8 * TILE_SIZE]
+    let lantern_xs = [2.5 * TILE_SIZE, 16.5 * TILE_SIZE, 0.62 * TILE_SIZE, 18.38 * TILE_SIZE]
+    let lantern_ys = [0.52 * TILE_SIZE, 0.52 * TILE_SIZE, 9.5 * TILE_SIZE, 9.5 * TILE_SIZE]
+    let lantern_flips = [false, true, false, true]
     for k in 0u64..4u64 {
         if lc >= max_lights { break }
         let lr: f32 = if s.floor == 2 { 1.0 } else { 1.0 }
@@ -783,33 +854,32 @@ priv fn State.emit_world_2d(
 
     s.batch.clear()
 
+    let tile_inset = gota.sprite.half_texel_inset(1024.0)
     let floor_sk = gota.sprite.sort_key_layer_y(0, 0.0)
-    let puddle_sk = gota.sprite.sort_key_layer_y(0, 5.0)
+    let vein_sk = gota.sprite.sort_key_layer_y(1, -30.0)
+    let puddle_sk = gota.sprite.sort_key_layer_y(1, -20.0)
     let fl_r: f32 = if s.floor == 2 { 0.82 } else if s.floor == 3 { 0.92 } else { 1.0 }
     let fl_g: f32 = if s.floor == 2 { 0.76 } else if s.floor == 3 { 0.70 } else { 0.98 }
     let fl_b: f32 = if s.floor == 2 { 0.92 } else if s.floor == 3 { 0.72 } else { 0.98 }
-    for ty in 0u32..ROOM_H {
+    for ty in 1u32..(ROOM_H - 1) {
         let wy = (ty.to_f32() + 0.5) * TILE_SIZE
-        for tx in 0u32..ROOM_W {
+        for tx in 1u32..(ROOM_W - 1) {
             let wx = (tx.to_f32() + 0.5) * TILE_SIZE
             let tid = s.tilemap.get(tx.to_i32(), ty.to_i32())
-            if tid == 4 {
-                push_tile_uv(mut s.batch, UV_TILE_FLOOR_0, wx, wy, TILE_SIZE, TILE_SIZE, 0.0, fl_r, fl_g, fl_b, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
-                push_tile_uv(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, TILE_SIZE * 0.94, TILE_SIZE * 0.94, 0.0, 0.92, 1.0, 1.0, 0.90, gota.sprite.SPRITE_FLAG_NONE, puddle_sk)
+            if tid == 8 {
+                push_tile_cell(mut s.batch, UV_TILE_CHASM, tx, ty, tile_inset, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
             } else {
-                let uv = if tid == 2 {
+                let base_uv = if tid == 2 || (tid == 3 && ((tx + ty) % 2 == 1)) {
                     UV_TILE_FLOOR_1
-                } else if tid == 3 {
-                    UV_TILE_FLOOR_2
-                } else if tid == 8 {
-                    UV_TILE_CHASM
                 } else {
                     UV_TILE_FLOOR_0
                 }
-                let r_t = if tid <= 3 { fl_r } else { 1.0 }
-                let g_t = if tid <= 3 { fl_g } else { 1.0 }
-                let b_t = if tid <= 3 { fl_b } else { 1.0 }
-                push_tile_uv(mut s.batch, uv, wx, wy, TILE_SIZE, TILE_SIZE, 0.0, r_t, g_t, b_t, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
+                push_tile_cell(mut s.batch, base_uv, tx, ty, tile_inset, fl_r, fl_g, fl_b, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
+                if tid == 3 {
+                    push_tile_cell(mut s.batch, UV_TILE_FLOOR_2, tx, ty, tile_inset, fl_r, fl_g, fl_b, 0.90, gota.sprite.SPRITE_FLAG_NONE, vein_sk)
+                } else if tid == 4 {
+                    push_tile_overlay(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, TILE_SIZE * 1.12, TILE_SIZE * 1.12, tile_inset, 0.94, 1.0, 1.0, 0.92, gota.sprite.SPRITE_FLAG_NONE, puddle_sk)
+                }
             }
         }
     }
@@ -823,33 +893,27 @@ priv fn State.emit_world_2d(
     let wall_sk = gota.sprite.sort_key_layer_y(2, 0.0)
     let south_wall_sk = gota.sprite.sort_key_layer_y(3, ROOM_PIXEL_H + 12.0)
     for tx in 1u32..(ROOM_W - 1) {
-        let wx = (tx.to_f32() + 0.5) * TILE_SIZE
-        push_tile_uv(mut s.batch, UV_TILE_WALL_H, wx, 0.5 * TILE_SIZE, TILE_SIZE + 2.0, TILE_SIZE * 1.15, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
-        push_tile_uv(mut s.batch, UV_TILE_WALL_H, wx, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE + 2.0, TILE_SIZE * 1.15, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, south_wall_sk)
+        push_tile_cell(mut s.batch, UV_TILE_WALL_H, tx, 0, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_edge_flags(tx, 0, ROOM_W, ROOM_H), wall_sk)
+        push_tile_cell(mut s.batch, UV_TILE_WALL_H, tx, ROOM_H - 1, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_edge_flags(tx, ROOM_H - 1, ROOM_W, ROOM_H), south_wall_sk)
     }
     for ty in 1u32..(ROOM_H - 1) {
-        let wy = (ty.to_f32() + 0.5) * TILE_SIZE
-        push_tile_uv(mut s.batch, UV_TILE_WALL_V, 0.5 * TILE_SIZE, wy, TILE_SIZE * 1.15, TILE_SIZE + 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
-        push_tile_uv(mut s.batch, UV_TILE_WALL_V, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, wy, TILE_SIZE * 1.15, TILE_SIZE + 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
+        push_tile_cell(mut s.batch, UV_TILE_WALL_V, 0, ty, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_edge_flags(0, ty, ROOM_W, ROOM_H), wall_sk)
+        push_tile_cell(mut s.batch, UV_TILE_WALL_V, ROOM_W - 1, ty, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_edge_flags(ROOM_W - 1, ty, ROOM_W, ROOM_H), wall_sk)
     }
-    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, 0.5 * TILE_SIZE, 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
-    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, gota.math.PI * 0.5, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
-    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, gota.math.PI, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, south_wall_sk + 1.0)
-    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, 0.5 * TILE_SIZE, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, -gota.math.PI * 0.5, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, south_wall_sk + 1.0)
+    push_tile_cell(mut s.batch, UV_TILE_WALL_CORNER, 0, 0, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_corner_flags(0, 0, ROOM_W, ROOM_H), wall_sk + 1.0)
+    push_tile_cell(mut s.batch, UV_TILE_WALL_CORNER, ROOM_W - 1, 0, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_corner_flags(ROOM_W - 1, 0, ROOM_W, ROOM_H), wall_sk + 1.0)
+    push_tile_cell(mut s.batch, UV_TILE_WALL_CORNER, ROOM_W - 1, ROOM_H - 1, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_corner_flags(ROOM_W - 1, ROOM_H - 1, ROOM_W, ROOM_H), south_wall_sk + 1.0)
+    push_tile_cell(mut s.batch, UV_TILE_WALL_CORNER, 0, ROOM_H - 1, tile_inset, 1.0, 1.0, 1.0, 1.0, wall_corner_flags(0, ROOM_H - 1, ROOM_W, ROOM_H), south_wall_sk + 1.0)
 
     let decor_sk = gota.sprite.sort_key_layer_y(2, 40.0)
-    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 5.0 * TILE_SIZE, 0.85 * TILE_SIZE, 0.0, 62.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
-    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 14.0 * TILE_SIZE, 0.85 * TILE_SIZE, 0.0, 62.0, true, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
-    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 6.7 * TILE_SIZE, 0.90 * TILE_SIZE, 0.0, 46.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
-    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 12.3 * TILE_SIZE, 0.90 * TILE_SIZE, 0.0, 46.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 5.0 * TILE_SIZE, 0.52 * TILE_SIZE, 0.0, 44.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 14.0 * TILE_SIZE, 0.52 * TILE_SIZE, 0.0, 44.0, true, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 6.7 * TILE_SIZE, 0.50 * TILE_SIZE, 0.0, 36.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 12.3 * TILE_SIZE, 0.50 * TILE_SIZE, 0.0, 36.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
 
     for k in 0u64..4u64 {
-        let lsk = if k >= 2 {
-            gota.sprite.sort_key_layer_y(3, ROOM_PIXEL_H + 18.0)
-        } else {
-            gota.sprite.sort_key_layer_y(2, lantern_ys[k] + 20.0)
-        }
-        push_uv_sprite(mut s.batch, UV_DECOR_LANTERN, lantern_xs[k], lantern_ys[k], 0.0, 48.0, false, 0.0, 0.5, 0.5, 1.0, 0.98, 0.88, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, lsk)
+        let lsk = gota.sprite.sort_key_layer_y(2, lantern_ys[k] + 20.0)
+        push_uv_sprite(mut s.batch, UV_DECOR_LANTERN, lantern_xs[k], lantern_ys[k], 0.0, 38.0, lantern_flips[k], 0.0, 0.5, 0.5, 1.0, 0.98, 0.88, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, lsk)
     }
 
     for d in 0u32..4u32 {
@@ -926,17 +990,19 @@ priv fn State.emit_world_2d(
         let pulse = if p.kind == PROP_KEG && p.lit { 0.35 + 0.35 * gota.math.sinf(s.elapsed * 32.0) } else { p.hit_flash * 4.0 }
         let g_col: f32 = if p.kind == PROP_KEG && p.lit { 0.65 } else { 1.0 }
         let b_col: f32 = if p.kind == PROP_KEG && p.lit { 0.55 } else { 1.0 }
+        let shadow_tuck: f32 = if p.kind == PROP_CRATE { 6.0 } else if p.kind == PROP_RBC { 4.0 } else { 2.0 }
+        let prop_pivot_y: f32 = if p.kind == PROP_CRATE { 0.78 } else if p.kind == PROP_RBC { 0.72 } else { 0.80 }
         push_uv_sprite(
             mut s.batch,
             uv,
             p.x,
-            p.y,
-            0.0,
+            p.y - shadow_tuck,
+            -shadow_tuck,
             base_h * bscale,
             false,
             0.0,
             0.5,
-            0.80,
+            prop_pivot_y,
             1.0,
             g_col,
             b_col,
@@ -1043,8 +1109,6 @@ priv fn State.emit_world_2d(
         let h_eff = base_h * (1.0 - sq * 0.22)
         let w_eff = (base_h * uv.aspect) * (1.0 + sq * 0.26)
         let flip = e.facing > 0.0
-        let u0 = if flip { uv.u1 } else { uv.u0 }
-        let u1 = if flip { uv.u0 } else { uv.u1 }
         let tr: f32 = if e.kind == ENEMY_PHANTOM { 0.56 } else if e.kind == ENEMY_SHOPKEEPER_MAD { 1.0 } else if e.possessed || e.phase >= 1 { 1.0 } else if e.scourged { 0.92 } else { 1.0 }
         let tg: f32 = if e.kind == ENEMY_PHANTOM { 0.94 } else if e.kind == ENEMY_SHOPKEEPER_MAD { 0.48 } else if e.possessed { 0.58 } else if e.phase >= 1 { 0.72 } else if e.scourged { 0.62 } else { 1.0 }
         let tb: f32 = if e.kind == ENEMY_PHANTOM { 1.0 } else if e.kind == ENEMY_SHOPKEEPER_MAD { 0.44 } else if e.possessed { 0.76 } else if e.phase >= 1 { 0.70 } else if e.scourged { 0.95 } else { 1.0 }
@@ -1064,9 +1128,9 @@ priv fn State.emit_world_2d(
             rot: 0.0
             pivot_x: 0.5
             pivot_y: 0.85
-            u0
+            u0: uv.u0
             v0: uv.v0
-            u1
+            u1: uv.u1
             v1: uv.v1
             r: tr
             g: tg
@@ -1077,7 +1141,7 @@ priv fn State.emit_world_2d(
             normal_tex_id: uv.norm
             flags
             sort_key: gota.sprite.sort_key_layer_y(3, e.body.y)
-        })
+        }.with_flip(flip, false))
 
         if e.kind == ENEMY_COLLECTOR_BOSS {
             let shield_n: u32 = if e.phase >= 1 { 6 } else { 4 }
@@ -1106,8 +1170,6 @@ priv fn State.emit_world_2d(
         let p_h = ph * (1.0 - sq * 0.18)
         let p_w = (ph * p_uv.aspect) * (1.0 + sq * 0.22)
         let flip = p.facing < 0.0
-        let u0 = if flip { p_uv.u1 } else { p_uv.u0 }
-        let u1 = if flip { p_uv.u0 } else { p_uv.u1 }
         let blink_a: f32 = if p.hurt_invuln > 0.0 && ((gota.math.floorf(s.elapsed * 24.0).to_u32() % 2) == 0) { 0.55 } else { 1.0 }
         let p_rot: f32 = if rolling {
             let frac = 1.0 - gota.math.clampf(p.dodge_timer / DODGE_IFRAME_SEC, 0.0, 1.0)
@@ -1126,9 +1188,9 @@ priv fn State.emit_world_2d(
             rot: p_rot
             pivot_x: 0.5
             pivot_y: 0.85
-            u0
+            u0: p_uv.u0
             v0: p_uv.v0
-            u1
+            u1: p_uv.u1
             v1: p_uv.v1
             r: 1.0
             g: 1.0
@@ -1139,7 +1201,7 @@ priv fn State.emit_world_2d(
             normal_tex_id: p_uv.norm
             flags: gota.sprite.SPRITE_FLAG_SHADOW
             sort_key: gota.sprite.sort_key_layer_y(3, p.body.y)
-        })
+        }.with_flip(flip, false))
 
         if !rolling {
             let w_uv = weapon_uv(p.primary_wpn)
@@ -1151,8 +1213,7 @@ priv fn State.emit_world_2d(
             let wh: f32 = if p.primary_wpn == WPN_MALLET { 36.0 } else if p.primary_wpn == WPN_BUGLE { 26.0 } else { 20.0 }
             let ww = wh * w_uv.aspect
             let w_rot = p.aim_angle + (if p.mallet_swing_t > 0.0 { (p.mallet_swing_t / 0.18 - 0.5) * 2.1 } else { 0.0 })
-            let v0 = if flip { w_uv.v1 } else { w_uv.v0 }
-            let v1 = if flip { w_uv.v0 } else { w_uv.v1 }
+            let flip_v = weapon_aim_flip_v(p.aim_angle)
             let wr: f32 = if p.primary_scourged { 0.96 } else { 1.0 }
             let wg: f32 = if p.primary_scourged { 0.72 } else { 1.0 }
             let wb: f32 = if p.primary_scourged { 1.0 } else { 1.0 }
@@ -1166,9 +1227,9 @@ priv fn State.emit_world_2d(
                 pivot_x: 0.25
                 pivot_y: 0.5
                 u0: w_uv.u0
-                v0
+                v0: w_uv.v0
                 u1: w_uv.u1
-                v1
+                v1: w_uv.v1
                 r: wr
                 g: wg
                 b: wb
@@ -1178,7 +1239,7 @@ priv fn State.emit_world_2d(
                 normal_tex_id: w_uv.norm
                 flags: if p.primary_scourged { gota.sprite.SPRITE_FLAG_EMISSIVE } else { gota.sprite.SPRITE_FLAG_NONE }
                 sort_key: gota.sprite.sort_key_layer_y(3, p.body.y + 6.0)
-            })
+            }.with_flip(false, flip_v))
         }
     }
 
@@ -1214,7 +1275,8 @@ priv fn State.emit_world_2d(
         if !s.bombs[i].active { continue }
         let bm = s.bombs[i]
         let fl = if bm.fuse < 0.35 && ((gota.math.floorf(s.elapsed * 26.0).to_u32() % 2) == 0) { 0.85 } else { 0.0 }
-        push_uv_sprite(mut s.batch, UV_UI_BOMB_ICON, bm.x, bm.y, bm.z_hop, 30.0, false, bm.fuse * 4.0, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0, fl, gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(3, bm.y))
+        let wobble = bomb_wobble_rot(s.elapsed + bm.fuse)
+        push_uv_sprite(mut s.batch, UV_UI_BOMB_ICON, bm.x, bm.y, bm.z_hop, 30.0, false, wobble, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0, fl, gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(3, bm.y))
     }
 
     for i in 0u64..MAX_BULLETS {
@@ -1690,10 +1752,6 @@ priv fn State.emit_settings_ui(
     let theme = vintage_theme()
     let ink = theme.text
 
-    if !ptr.down {
-        s.active_slider = 0
-    }
-
     let (hdr_r, rem1) = inner.split_top(38.0 * sc, 10.0 * sc)
     let title = if s.mode == MODE_PAUSE { "PAUSED - SETTINGS" } else { "SETTINGS" }
     ui_emit_text_centered(mut w, mut cmd, mut data, hdr_r, title, 28.0 * sc, gota.ui.rgba(0.50, 0.11, 0.12, 1.0), false)
@@ -1703,24 +1761,10 @@ priv fn State.emit_settings_ui(
     let (mlbl, mrest) = r_mus.split_left(156.0 * sc, 10.0 * sc)
     let (mpct, msl) = mrest.split_right(58.0 * sc, 10.0 * sc)
     let msl_in = msl.inset_xy(0.0, 5.0 * sc)
-    if ptr.pressed && msl_in.contains(ptr.x, ptr.y) {
-        s.active_slider = 1
-    }
-    let mptr = if s.active_slider == 1 && ptr.down {
-        gota.ui.UiPointer {
-            x: gota.math.clampf(ptr.x, msl_in.x, msl_in.x + msl_in.w)
-            y: msl_in.y + msl_in.h * 0.5
-            down: true
-            pressed: ptr.pressed
-            released: false
-        }
-    } else {
-        ptr
-    }
     let mlb = [0u8; 16]
     let mln = fmt_str_into(mut mlb, 0, "MUSIC VOL")
     ui_emit_bytes_left(mut w, mut cmd, mut data, mlbl, mlb, mln, 16.5 * sc, ink, false)
-    let mres = gota.ui.draw_slider(mut w, mut cmd, mut data, msl_in, s.settings.music_vol, 0.0, 1.0, mptr, theme)
+    let mres = gota.ui.draw_slider_captured(mut w, mut cmd, mut data, msl_in, 1, s.settings.music_vol, 0.0, 1.0, ptr, mut s.ui_drag, theme)
     if mres.changed {
         s.settings.music_vol = mres.value
         s.save_dirty = true
@@ -1734,24 +1778,10 @@ priv fn State.emit_settings_ui(
     let (slbl, srest) = r_sfx.split_left(156.0 * sc, 10.0 * sc)
     let (spct, ssl) = srest.split_right(58.0 * sc, 10.0 * sc)
     let ssl_in = ssl.inset_xy(0.0, 5.0 * sc)
-    if ptr.pressed && ssl_in.contains(ptr.x, ptr.y) {
-        s.active_slider = 2
-    }
-    let sptr = if s.active_slider == 2 && ptr.down {
-        gota.ui.UiPointer {
-            x: gota.math.clampf(ptr.x, ssl_in.x, ssl_in.x + ssl_in.w)
-            y: ssl_in.y + ssl_in.h * 0.5
-            down: true
-            pressed: ptr.pressed
-            released: false
-        }
-    } else {
-        ptr
-    }
     let slb = [0u8; 16]
     let sln = fmt_str_into(mut slb, 0, "SFX VOL")
     ui_emit_bytes_left(mut w, mut cmd, mut data, slbl, slb, sln, 16.5 * sc, ink, false)
-    let sres = gota.ui.draw_slider(mut w, mut cmd, mut data, ssl_in, s.settings.sfx_vol, 0.0, 1.0, sptr, theme)
+    let sres = gota.ui.draw_slider_captured(mut w, mut cmd, mut data, ssl_in, 2, s.settings.sfx_vol, 0.0, 1.0, ptr, mut s.ui_drag, theme)
     if sres.changed {
         s.settings.sfx_vol = sres.value
         s.save_dirty = true

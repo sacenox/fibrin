@@ -492,20 +492,21 @@ pub fn State.load_room(mut s: State, room_idx: u32, from_dir: i32) {
     s.rooms[room_idx.to_u64()].visited = true
     s.clear_room_entities()
 
-    s.grid = gota.physics.TileGrid2D.new(ROOM_W, ROOM_H, TILE_SIZE)
-    s.tilemap = gota.sprite.Tilemap2D.new(ROOM_W, ROOM_H, TILE_SIZE, TILE_SIZE)
+    s.grid.reset(ROOM_W, ROOM_H, TILE_SIZE)
+    s.tilemap.reset(ROOM_W, ROOM_H, TILE_SIZE, TILE_SIZE)
     let r = s.rooms[room_idx.to_u64()]
     let lseed = r.layout_seed
 
     for ty in 0u32..ROOM_H {
         for tx in 0u32..ROOM_W {
             let border = tx == 0 || ty == 0 || tx == ROOM_W - 1 || ty == ROOM_H - 1
-            let h = ((tx * 73856093u32) ^ (ty * 19349663u32) ^ lseed) % 9
-            let floor_tile: u16 = if h == 0 { 3u16 } else if h <= 4 { 2u16 } else { 1u16 }
-            s.tilemap.set(tx.to_i32(), ty.to_i32(), floor_tile)
             if border {
+                s.tilemap.set(tx.to_i32(), ty.to_i32(), 0u16)
                 s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_SOLID)
             } else {
+                let h = ((tx * 73856093u32) ^ (ty * 19349663u32) ^ lseed) % 9
+                let floor_tile: u16 = if h == 0 { 3u16 } else if h <= 4 { 2u16 } else { 1u16 }
+                s.tilemap.set(tx.to_i32(), ty.to_i32(), floor_tile)
                 s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_EMPTY)
             }
         }
