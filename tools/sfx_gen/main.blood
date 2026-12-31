@@ -373,6 +373,44 @@ priv fn make_hurt_boing() -> Vec<f64> {
     b
 }
 
+priv fn make_syringe_ping(mut rng: u64) -> Vec<f64> {
+    let n = std.f64.floor(0.24 * SAMPLE_RATE).to_u64()
+    let b = Vec.filled<f64>(n, 0.0)
+    let ph: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let f = 1480.0 + 1850.0 * std.f64.exp(-t * 62.0)
+        ph += TAU * f / SAMPLE_RATE
+        let snap = next_rand(mut rng) * std.f64.exp(-t * 140.0) * 0.65
+        let ping = (std.f64.sin(ph) * 0.62 + std.f64.sin(TAU * 2960.0 * t) * 0.34) * std.f64.exp(-t * 16.0)
+        let punch = std.f64.sin(TAU * (150.0 + 220.0 * std.f64.exp(-t * 50.0)) * t) * std.f64.exp(-t * 32.0) * 0.55
+        b[i] = snap + ping + punch
+    }
+    b
+}
+
+priv fn make_bugle_horn() -> Vec<f64> {
+    let n = std.f64.floor(0.28 * SAMPLE_RATE).to_u64()
+    let b = Vec.filled<f64>(n, 0.0)
+    let ph: f64 = 0.0
+    let lp: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let att = if t < 0.015 { t / 0.015 } else { 1.0 }
+        let env = att * std.f64.exp(-t * 4.5)
+        let f = 523.25 * (1.0 - 0.04 * std.f64.exp(-t * 35.0)) * (1.0 + 0.008 * std.f64.sin(TAU * 18.0 * t))
+        ph += TAU * f / SAMPLE_RATE
+        let raw = std.f64.sin(ph) * 0.52
+            + std.f64.sin(ph * 2.0) * 0.44
+            + std.f64.sin(ph * 3.0) * 0.35
+            + std.f64.sin(ph * 4.0) * 0.24
+            + std.f64.sin(ph * 5.0) * 0.14
+        lp += 0.34 * (raw - lp)
+        b[i] = lp * env
+    }
+    b
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -412,8 +450,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         finalize_and_write("$out_dir/boss_slam.wav", mut s15, 0.92)?
         let s16 = make_hurt_boing()
         finalize_and_write("$out_dir/hurt_boing.wav", mut s16, 0.86)?
+        let s17 = make_syringe_ping(mut rng)
+        finalize_and_write("$out_dir/syringe_ping.wav", mut s17, 0.88)?
+        let s18 = make_bugle_horn()
+        finalize_and_write("$out_dir/bugle_horn.wav", mut s18, 0.82)?
 
-        std.sys.Stdio.write_out("Generated 16 cartoon Foley WAVs in $out_dir\n")?
+        std.sys.Stdio.write_out("Generated 18 cartoon Foley WAVs in $out_dir\n")?
         0
     }
 }

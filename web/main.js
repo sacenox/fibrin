@@ -5,10 +5,13 @@ const STORAGE_KEY = 'fibrin.save.v1';
 const SHOT_IDS = {
   title: 1,
   combat: 2,
-  boss: 3,
-  shop: 4,
-  settings: 5,
-  summary: 6,
+  floor2: 3,
+  boss_finale: 4,
+  boss: 4,
+  shop: 5,
+  bestiary: 6,
+  summary: 7,
+  settings: 8,
 };
 
 const TEXTURES = [
@@ -40,6 +43,8 @@ const AUDIO_CUES = [
   'audio/boss_slam.wav',
   'audio/hurt_boing.wav',
   'audio/soundtrack.mp3',
+  'audio/syringe_ping.wav',
+  'audio/bugle_horn.wav',
 ];
 
 function loadSaved(blood, statePtr) {
