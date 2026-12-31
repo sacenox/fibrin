@@ -29,6 +29,36 @@ pub fn bomb_wobble_rot(t: f32) -> f32 {
     gota.math.clampf(gota.math.sinf(t * 14.0) * 0.18, -0.25, 0.25)
 }
 
+pub fn floor_vein_hash(tx: u32, ty: u32, room_idx: u32, floor: u32) -> u32 {
+    let x = ((tx + 1u32) << 20) ^ ((ty + 1u32) << 10) ^ ((room_idx + 1u32) << 4) ^ (floor + 1u32) ^ 0x9E37_79B9u32
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    x
+}
+
+pub fn floor_vein_rot(h: u32) -> f32 {
+    ((h & 255u32).to_f32() / 256.0) * gota.math.TAU
+}
+
+pub fn floor_vein_flags(h: u32) -> u32 {
+    let f: u32 = gota.sprite.SPRITE_FLAG_NONE
+    if ((h >> 8) & 1u32) != 0u32 {
+        f = f | gota.sprite.SPRITE_FLAG_FLIP_H
+    }
+    if ((h >> 9) & 1u32) != 0u32 {
+        f = f | gota.sprite.SPRITE_FLAG_FLIP_V
+    }
+    f
+}
+
+pub fn floor_vein_scale(h: u32) -> f32 {
+    0.80 + (((h >> 10) & 255u32).to_f32() / 255.0) * 0.38
+}
+
 priv fn push_uv_sprite(
     mut batch: gota.sprite.SpriteBatch,
     uv: SpriteUv,
@@ -124,6 +154,7 @@ priv fn push_tile_overlay(
     cy: f32,
     w: f32,
     h: f32,
+    rot: f32,
     inset: f32,
     r: f32,
     g: f32,
@@ -138,7 +169,7 @@ priv fn push_tile_overlay(
         z_hop: 0.0
         w
         h
-        rot: 0.0
+        rot
         pivot_x: 0.5
         pivot_y: 0.5
         u0: uv.u0 + inset
@@ -876,13 +907,35 @@ priv fn State.emit_world_2d(
                 }
                 push_tile_cell(mut s.batch, base_uv, tx, ty, tile_inset, fl_r, fl_g, fl_b, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
                 if tid == 3 {
-                    let vw = TILE_SIZE * 1.02
+                    let vh_hash = floor_vein_hash(tx, ty, s.current_room, s.floor)
+                    let vw = TILE_SIZE * floor_vein_scale(vh_hash)
                     let vh = vw / UV_TILE_FLOOR_2.aspect
-                    push_tile_overlay(mut s.batch, UV_TILE_FLOOR_2, wx, wy, vw, vh, tile_inset, fl_r, fl_g, fl_b, 0.92, gota.sprite.SPRITE_FLAG_NONE, vein_sk)
+                    let jx = ((((vh_hash >> 18) & 15u32).to_f32() / 15.0) - 0.5) * 8.0
+                    let jy = ((((vh_hash >> 22) & 15u32).to_f32() / 15.0) - 0.5) * 8.0
+                    push_tile_overlay(
+                        mut s.batch,
+                        UV_TILE_FLOOR_2,
+                        wx + jx,
+                        wy + jy,
+                        vw,
+                        vh,
+                        floor_vein_rot(vh_hash),
+                        tile_inset,
+                        fl_r,
+                        fl_g,
+                        fl_b,
+                        0.90,
+                        floor_vein_flags(vh_hash),
+                        vein_sk,
+                    )
                 } else if tid == 4 {
-                    let pw = TILE_SIZE * 1.18
+                    let ph_hash = floor_vein_hash(tx, ty, s.current_room, s.floor)
+                    let p_scale = 1.08 + (((ph_hash >> 10) & 255u32).to_f32() / 255.0) * 0.20
+                    let pw = TILE_SIZE * p_scale
                     let ph = pw / UV_TILE_PLASMA_PUDDLE.aspect
-                    push_tile_overlay(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, pw, ph, tile_inset, 0.94, 1.0, 1.0, 0.94, gota.sprite.SPRITE_FLAG_NONE, puddle_sk)
+                    let p_rot = ((((ph_hash & 255u32).to_f32() / 255.0) - 0.5) * 0.36)
+                    let p_flags = if ((ph_hash >> 8) & 1u32) != 0u32 { gota.sprite.SPRITE_FLAG_FLIP_H } else { gota.sprite.SPRITE_FLAG_NONE }
+                    push_tile_overlay(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, pw, ph, p_rot, tile_inset, 0.94, 1.0, 1.0, 0.94, p_flags, puddle_sk)
                 }
             }
         }

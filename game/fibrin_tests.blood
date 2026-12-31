@@ -1157,3 +1157,39 @@ test "start room toast title stays distinct from floor title and esc clears sett
     assert s.mode == MODE_PLAY
     assert s.shot_mode == SHOT_NONE
 }
+
+test "floor vein hash varies rotation flip and scale deterministically across tiles" {
+    let seen_none = false
+    let seen_h = false
+    let seen_v = false
+    let seen_hv = false
+    let min_rot: f32 = 100.0
+    let max_rot: f32 = -1.0
+    let min_scale: f32 = 10.0
+    let max_scale: f32 = 0.0
+    for ty in 1u32..12u32 {
+        for tx in 1u32..18u32 {
+            let h1 = floor_vein_hash(tx, ty, 0, 1)
+            let h2 = floor_vein_hash(tx, ty, 0, 1)
+            assert h1 == h2
+            let rot = floor_vein_rot(h1)
+            assert rot >= 0.0 && rot < gota.math.TAU
+            if rot < min_rot { min_rot = rot }
+            if rot > max_rot { max_rot = rot }
+            let sc = floor_vein_scale(h1)
+            assert sc >= 0.80 && sc <= 1.181
+            if sc < min_scale { min_scale = sc }
+            if sc > max_scale { max_scale = sc }
+            let fl = floor_vein_flags(h1)
+            if fl == gota.sprite.SPRITE_FLAG_NONE { seen_none = true }
+            else if fl == gota.sprite.SPRITE_FLAG_FLIP_H { seen_h = true }
+            else if fl == gota.sprite.SPRITE_FLAG_FLIP_V { seen_v = true }
+            else if fl == (gota.sprite.SPRITE_FLAG_FLIP_H | gota.sprite.SPRITE_FLAG_FLIP_V) { seen_hv = true }
+        }
+    }
+    assert seen_none && seen_h && seen_v && seen_hv
+    assert max_rot - min_rot > 4.5
+    assert max_scale - min_scale > 0.30
+    assert floor_vein_hash(3, 4, 0, 1) != floor_vein_hash(4, 4, 0, 1)
+    assert floor_vein_hash(3, 4, 0, 1) != floor_vein_hash(3, 4, 1, 1)
+}

@@ -1,15 +1,45 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FIBRIN</title>
+<title>FIBRIN — 1930s Cartoon Bloodstream Roguelite</title>
+<meta name="description" content="Play FIBRIN, a 1930s Fleischer cartoon twin-stick bullet-hell roguelite written in Blood and WebAssembly on Gota. Three bloodstream floors, six cartoon weapons, and Scourge bargains in WebGL2.">
+<link rel="canonical" href="https://fibrin.xonecas.io/">
+<meta name="theme-color" content="#231715">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="FIBRIN">
+<meta property="og:title" content="FIBRIN — 1930s Cartoon Bloodstream Roguelite">
+<meta property="og:description" content="Play FIBRIN, a 1930s Fleischer cartoon twin-stick bullet-hell roguelite written in Blood and WebAssembly on Gota. Three bloodstream floors, six cartoon weapons, and Scourge bargains in WebGL2.">
+<meta property="og:url" content="https://fibrin.xonecas.io/">
+<meta property="og:image" content="https://fibrin.xonecas.io/og.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FIBRIN live WebGL2 gameplay showing the White Blood Cell Sheriff firing the Bubble Blunderbuss in the Atrium Parlor bloodstream arena">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="FIBRIN — 1930s Cartoon Bloodstream Roguelite">
+<meta name="twitter:description" content="1930s Fleischer cartoon twin-stick bullet-hell roguelite written in Blood and WebAssembly on Gota. Play live in WebGL2.">
+<meta name="twitter:image" content="https://fibrin.xonecas.io/og.jpg">
+<meta name="twitter:image:alt" content="FIBRIN live WebGL2 gameplay in the Atrium Parlor bloodstream arena">
 <style>
   html, body { margin: 0; height: 100%; background: #231715; overflow: hidden; user-select: none }
   canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; cursor: crosshair }
   #problem { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: 60ch; color: #f4e5c8; font: 16px/1.5 sans-serif; z-index: 2; padding: 16px; background: rgba(35, 23, 21, 0.92); border: 2px solid #d9a54c }
+  noscript { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: 58ch; color: #f4e5c8; font: 16px/1.6 sans-serif; padding: 24px; background: #231715; border: 2px solid #d9a54c }
+  noscript a { color: #f0c26b }
 </style>
+</head>
+<body>
 <canvas id="view" aria-label="FIBRIN 1930s cartoon bloodstream roguelite"></canvas>
 <p id="problem" role="alert" hidden></p>
+<noscript>
+  <h1>FIBRIN</h1>
+  <p>A 1930s Fleischer cartoon twin-stick bullet-hell roguelite written in Blood (WebAssembly) on <a href="https://github.com/sacenox/gota">Gota</a>. Enable JavaScript and WebGL2 to play directly in your browser.</p>
+  <p>Source code: <a href="https://github.com/sacenox/fibrin">github.com/sacenox/fibrin</a></p>
+</noscript>
 <script type="module" src="main.js"></script>
+</body>
 </html>
