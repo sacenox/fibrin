@@ -1,27 +1,44 @@
 # FIBRIN
 
+**Play Live: [https://fibrin.xonecas.io](https://fibrin.xonecas.io)**
+
 1930s Fleischer / *Cuphead* rubber-hose cartoon bloodstream 2D twin-stick bullet-hell roguelite written in **Blood** (`wasm32-unknown-unknown`) on **[Gota](https://github.com/sacenox/gota)** (`v0.6.0`), clean-room inspired by Burning Knight (MIT).
 
 ![FIBRIN — Bloodstream Gameplay Concept](docs/concepts/01-gameplay-corpuscle-pop.jpg)
 
 ## Overview
 
-Play as the pie-cut-eyed **White Blood Cell Sheriff** blasting through 3 escalating Technicolor bloodstream floors (`01 ATRIUM PARLOR`, `02 VEIN VAULT`, `03 HEART CHAMBER`) with 6 cartoon weapons, snappy 120 Hz dodge-rolls, Greed/Scourge risk-reward bargains, and multi-phase showdowns against **Don Clot** and **The Scourge Collector**.
+Play as the pie-cut-eyed **White Blood Cell Sheriff** blasting through **3 escalating Technicolor bloodstream floors** (`01 ATRIUM PARLOR`, `02 VEIN VAULT` with bombable Secret Rooms, and `03 HEART CHAMBER`) with **6 cartoon weapons**, snappy 120 Hz dodge-rolls, Greed/Scourge risk-reward bargains, and multi-phase showdowns against **Don Clot** and **The Scourge Collector**.
 
-- **1930s Fleischer Rubber-Hose Craft:** Warm rose-pink gouache vessel walls, brass soda-fountain pipes, turquoise plasma puddles, bouncy red-blood-cell cushions, and punchy `"POP!"` / `"BANG!"` comic burst readability.
-- **Greed & Scourge Risk-Reward Loop:** Claiming pedestals collapses treasure rooms and unleashes **The Scourge Collector**; stacking Scourge boosts score multipliers and unlocks `1.5x`-damage Scourged weapons while escalating curses and elite spawns.
-- **100% Clean-Room Original:** Original MIT-licensed Blood simulation, 2D sprite & normal-map atlases, and pure-Blood 1930s swing jazz & cartoon Foley audio.
-- **Pure Blood Runtime (`game/`):** Deterministic `caps: []` WebAssembly package compiled with `blood build --target wasm32-unknown-unknown --release --opt 3 --lto full`.
+- **3 Escalating Bloodstream Floors:** Warm rose-pink **Atrium Parlor** (Don Clot, 2 phases), venous plum-amber **Vein Vault** (cracked-wall Secret Rooms, teleporting Plasma Phantoms, Don Clot MK.II, 3 phases), and crimson **Heart Chamber** (**The Scourge Collector** finale boss with orbiting skull shields and sweeping ray-beams).
+- **6 Playable Cartoon Weapons:** **Bubble Blunderbuss** (5-pellet spread), **Soda-Siphon Revolver** (ricocheting bubbles), **Cork Tommy** (rapid-fire corks & bouncing brass casings), **Doctor's Reflex Mallet** (reflects enemy bullets at `2×` damage & `1.8×` speed), **Brass Syringe Sniper** (high-velocity multi-enemy piercing needle), and **Bugle Ray-Horn** (continuous sweeping golden sound-beam via `TileGrid2D.raycast_grid_2d`).
+- **Pure-Blood 1930s Swing Soundtrack & Cartoon Foley:** Seamless 32-bar 156 BPM ragtime big-band jazz loop (`tools/music_gen`) and 18 cartoon Foley WAVs (`tools/sfx_gen`) synthesized 100% in Blood with dynamic boss pitch-up, menu/shop ducking, and instant mute.
+- **Greed & Scourge Risk-Reward Loop:** Claiming pedestals collapses treasure rooms and unleashes **The Scourge Collector**; stacking Scourge scales score multipliers and unlocks `1.5×`-damage Scourged weapons while escalating curses (`OF GREED`, `OF RISK`, `OF BLOOD`, `OF VEIL`, `OF RAGE`), Apothecary Shop synergies, and Shopkeeper aggro.
+- **Pure Blood Runtime (`game/`):** Deterministic `caps: []` WebAssembly package compiled with `blood build --target wasm32-unknown-unknown --release --opt 3 --lto full`, zero DOM gameplay UI, and verbatim `sacenox/gota` `v0.6.0` WebGL2 + Web Audio shell.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| `WASD` / Arrow Keys / Left Stick | Move |
+| Mouse Aim / Right Stick | Twin-stick aim |
+| `LMB` / Right Trigger | Fire weapon / swing mallet |
+| `Space` / `RMB` | `0.25s` i-frame dodge-roll (clears bullets & chasms; swap mid-roll to reverse) |
+| `Q` / Mouse Wheel / `1`–`6` | Swap dual weapons or select arsenal slot (`1`–`6`) |
+| `E` | Interact (Shop pedestals, Treasure, Greed Dice Shrine, Floor Portal) or throw Bomb |
+| `R` | Quick restart run |
+| `M` | Instant audio mute toggle |
+| `ESC` | Pause & Settings (persisted to `localStorage`) |
 
 ## `gota` `v0.6.0` 2D Architecture
 
-**FIBRIN** is built directly on the reusable 2D engine pillars of `sacenox/gota` `v0.6.0` (currently pinned to `gota.math` `v0.5.0` during initial repo bootstrap, bumping to `v0.6.0` upon tag):
+**FIBRIN** is built directly on the reusable 2D engine pillars of `sacenox/gota` `v0.6.0`:
 
-1. **`gota.sprite` + `web/gpu.js` 2D Sprite & Tilemap Renderer:** Batched `CMD_SPRITE_BATCH` quads with Y-layer sorting, squash-and-stretch, hit-flash, 4-bit autotiled `Tilemap2D`, `Anim2D` clips, and persistent `DecalRing2D`.
-2. **`gota.camera` (`Camera2D`):** Exponential follow, bounded mouse look-ahead, trauma screen-shake, recoil punch, and world/screen transforms.
-3. **2D Normal-Mapped Dynamic Point Lights (`gota.render` + `web/gpu.js`):** Paired sprite normal maps shaded by up to 32 colored 2D point lights plus emissive comic projectiles and muzzle flashes.
-4. **`gota.physics` (`TileGrid2D` & `SpatialHash2D`):** Zero-alloc axis-separated AABB slide, fast bullet CCD, wall bounces, and raycast LOS/beam queries.
-5. **`gota.ui` + Optical `gota.font`:** Zero-DOM WebGL2 HUD, 9-slice parchment cards, brass gauges, folded-parchment minimaps, and `"EXTRA! EXTRA!"` newspaper run-summary slips.
+1. **`gota.sprite` + `web/gpu.js` 2D Sprite & Tilemap Renderer:** Batched `CMD_SPRITE_BATCH` quads with Y-layer sorting, squash-and-stretch, hit-flash, `Tilemap2D`, and persistent `DecalRing2D`.
+2. **`gota.camera` (`Camera2D`):** Virtual-viewport-matched exponential follow, bounded cursor look-ahead, trauma screen-shake, recoil punch, and world/screen transforms.
+3. **2D Normal-Mapped Dynamic Point Lights (`gota.render` + `web/gpu.js`):** Paired sprite normal maps shaded by prioritized dynamic 2D point lights plus emissive comic projectiles, inked ray-beams, and muzzle flashes.
+4. **`gota.physics` (`TileGrid2D` & `SpatialHash2D`):** Zero-alloc axis-separated AABB slide, fast bullet CCD, wall bounces, and raycast beam queries.
+5. **`gota.ui` + Optical `gota.font`:** Zero-DOM WebGL2 HUD, 9-slice parchment cards, brass gauges, folded-parchment minimaps, Bestiary, Settings, and `"EXTRA! EXTRA!"` newspaper run-summary slips.
 
 ## Concept Plates & Bible
 
@@ -39,7 +56,7 @@ Play as the pie-cut-eyed **White Blood Cell Sheriff** blasting through 3 escalat
 
 ## Quickstart
 
-Run headless Blood tests:
+Run headless Blood unit & simulation tests:
 
 ```sh
 cd game && blood pkg lock && blood test
@@ -49,6 +66,12 @@ Build the optimized release WASM module:
 
 ```sh
 ./scripts/build.sh
+```
+
+Synthesize the pure-Blood 1930s swing soundtrack and cartoon Foley SFX:
+
+```sh
+./scripts/build-music.sh && ./scripts/build-sfx.sh
 ```
 
 ## License

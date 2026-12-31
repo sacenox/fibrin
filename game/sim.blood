@@ -28,6 +28,20 @@ pub fn State.has_synergy(s: State, bit: u32) -> bool {
     (s.player.synergies & bit) != 0
 }
 
+pub fn State.sync_weapon_scourge(mut s: State) {
+    let pm = 1u32 << s.player.primary_wpn
+    let sm = 1u32 << s.player.secondary_wpn
+    s.player.primary_scourged = (s.player.wpn_scourged_mask & pm) != 0
+    s.player.secondary_scourged = (s.player.wpn_scourged_mask & sm) != 0
+}
+
+pub fn State.mark_weapon_scourged(mut s: State, wpn: u32) {
+    if wpn < WPN_COUNT {
+        s.player.wpn_scourged_mask = s.player.wpn_scourged_mask | (1u32 << wpn)
+        s.sync_weapon_scourge()
+    }
+}
+
 pub fn State.push_vfx(
     mut s: State,
     kind: u32,
@@ -95,24 +109,21 @@ pub fn State.push_decal(mut s: State, uv: SpriteUv, x: f32, y: f32, w: f32, rot:
 }
 
 pub fn State.spawn_casing(mut s: State, x: f32, y: f32, aim_angle: f32) {
-    for i in 0u64..MAX_CASINGS {
-        if !s.casings[i].active {
-            let perp = aim_angle + gota.math.PI * 0.5 + s.rand_range(-0.45, 0.45)
-            let spd = s.rand_range(65.0, 125.0)
-            s.casings[i] = ShellCasing {
-                active: true
-                x
-                y
-                vx: gota.math.cosf(perp) * spd
-                vy: gota.math.sinf(perp) * spd
-                z_hop: 12.0
-                vz: s.rand_range(115.0, 165.0)
-                rot: s.rand_range(0.0, gota.math.TAU)
-                vrot: s.rand_range(-14.0, 14.0)
-                age: 0.0
-            }
-            return
-        }
+    let perp = aim_angle + gota.math.PI * 0.5 + s.rand_range(-0.45, 0.45)
+    let spd = s.rand_range(65.0, 125.0)
+    let slot = s.casing_head.to_u64() % MAX_CASINGS
+    s.casing_head = ((slot + 1) % MAX_CASINGS).to_u32()
+    s.casings[slot] = ShellCasing {
+        active: true
+        x
+        y
+        vx: gota.math.cosf(perp) * spd
+        vy: gota.math.sinf(perp) * spd
+        z_hop: 12.0
+        vz: s.rand_range(115.0, 165.0)
+        rot: s.rand_range(0.0, gota.math.TAU)
+        vrot: s.rand_range(-14.0, 14.0)
+        age: 0.0
     }
 }
 
@@ -154,7 +165,8 @@ pub fn State.spawn_bullet_ex(
     piercing: bool,
     wall_piercing: bool,
 ) -> i32 {
-    for i in 0u64..MAX_BULLETS {
+    let start: u64 = if from_player { 0 } else { PLAYER_BULLET_RESERVED }
+    for i in start..MAX_BULLETS {
         if !s.bullets[i].active {
             s.bullets[i] = Bullet {
                 active: true
@@ -175,7 +187,7 @@ pub fn State.spawn_bullet_ex(
                 splits
                 bounces
                 rot: gota.math.atan2f(vy, vx)
-                last_hit_enemy: -1
+                hit_mask: 0
             }
             return i.to_i32()
         }
@@ -204,7 +216,6 @@ pub fn State.spawn_bullet(
 pub fn State.spawn_bomb(mut s: State, from_player: bool, x: f32, y: f32, vx: f32, vy: f32, fuse: f32) {
     for i in 0u64..MAX_BOMBS {
         if !s.bombs[i].active {
-            let rad: f32 = if from_player && s.has_synergy(SYN_NITRO_FUSE) { 156.0 } else { 108.0 }
             s.bombs[i] = BombEntity {
                 active: true
                 from_player
@@ -215,7 +226,7 @@ pub fn State.spawn_bomb(mut s: State, from_player: bool, x: f32, y: f32, vx: f32
                 z_hop: 14.0
                 vz: 170.0
                 fuse
-                radius: rad
+                radius: 108.0
             }
             return
         }
@@ -228,7 +239,17 @@ pub fn State.trauma(mut s: State, amt: f32) {
     }
 }
 
+priv fn safe_muzzle_pos(grid: gota.physics.TileGrid2D, ox: f32, oy: f32, dx: f32, dy: f32, dist: f32) -> (f32, f32) {
+    let hit = gota.physics.raycast_grid_2d(grid, ox, oy, dx, dy, dist, false)
+    if hit.hit {
+        let safe_t = gota.math.maxf(0.0, hit.t - 5.0)
+        return (ox + dx * safe_t, oy + dy * safe_t)
+    }
+    (ox + dx * dist, oy + dy * dist)
+}
+
 pub fn State.init_run(mut s: State, seed: u32) {
+    s.shot_mode = SHOT_NONE
     s.floor = 1
     s.score = 0
     s.scourge = 0
@@ -237,11 +258,16 @@ pub fn State.init_run(mut s: State, seed: u32) {
     s.secrets_found = 0
     s.victory = false
     s.elapsed = 0.0
-    s.clock = gota.physics.FixedClock.new()
-    s.hitstop = gota.physics.HitstopClock.with_max(0.075)
-    s.spatial = gota.physics.SpatialHash2D.new(48.0)
-    s.decals = gota.sprite.DecalRing2D.new()
-    s.batch = gota.sprite.SpriteBatch.new()
+    s.active_slider = 0
+    s.casing_head = 0
+    s.clock.reset()
+    s.clock.dt = SIM_DT
+    s.hitstop.remaining = 0.0
+    s.hitstop.max_duration = 0.075
+    s.spatial.cell_size = 48.0
+    s.spatial.clear()
+    s.decals.clear()
+    s.batch.clear()
     s.player = EMPTY_PLAYER
     s.player.body = gota.physics.Body2D {
         x: ROOM_PIXEL_W * 0.5
@@ -254,6 +280,8 @@ pub fn State.init_run(mut s: State, seed: u32) {
         kb_y: 0.0
         in_air: false
     }
+    s.player.last_safe_x = ROOM_PIXEL_W * 0.5
+    s.player.last_safe_y = ROOM_PIXEL_H * 0.5
     s.player.hearts_half = 12
     s.player.max_hearts_half = 12
     s.player.coins = 18
@@ -261,8 +289,8 @@ pub fn State.init_run(mut s: State, seed: u32) {
     s.player.bombs = 2
     s.player.primary_wpn = WPN_BLUNDERBUSS
     s.player.secondary_wpn = WPN_MALLET
-    s.player.primary_scourged = false
-    s.player.secondary_scourged = false
+    s.player.wpn_scourged_mask = 0
+    s.sync_weapon_scourge()
     s.player.synergies = 0
     s.player.damage_mult = 1.0
     s.player.fire_rate_mult = 1.0
@@ -310,11 +338,9 @@ pub fn State.start_dodge(mut s: State, dir_x: f32, dir_y: f32) -> bool {
 pub fn State.swap_weapons(mut s: State) {
     if s.player.weapon_swap_cd > 0.0 { return }
     let tmp = s.player.primary_wpn
-    let tmp_sc = s.player.primary_scourged
     s.player.primary_wpn = s.player.secondary_wpn
-    s.player.primary_scourged = s.player.secondary_scourged
     s.player.secondary_wpn = tmp
-    s.player.secondary_scourged = tmp_sc
+    s.sync_weapon_scourge()
     s.player.weapon_swap_cd = 0.14
     s.player.squash = 0.25
     if s.player.dodge_timer > 0.04 {
@@ -390,8 +416,7 @@ pub fn State.step_bugle_beam(mut s: State, dt: f32) {
     let ang = s.player.aim_angle
     let ca = gota.math.cosf(ang)
     let sa = gota.math.sinf(ang)
-    let mx = s.player.body.x + ca * 28.0
-    let my = s.player.body.y - 6.0 + sa * 28.0
+    let (mx, my) = safe_muzzle_pos(s.grid, s.player.body.x, s.player.body.y - 6.0, ca, sa, 26.0)
     let hit = gota.physics.raycast_grid_2d(s.grid, mx, my, ca, sa, 780.0, false)
     s.bugle_active = true
     s.bugle_x0 = mx
@@ -411,11 +436,13 @@ pub fn State.step_bugle_beam(mut s: State, dt: f32) {
 
     s.bugle_tick_cd -= dt
     if s.bugle_tick_cd > 0.0 { return }
-    s.bugle_tick_cd = 0.05
+    let rate = gota.math.maxf(s.player.fire_rate_mult, 0.5)
+    s.bugle_tick_cd = 0.05 / rate
 
     let sc_wpn: f32 = if s.player.primary_scourged { 1.5 } else { 1.0 }
+    let sc_bonus: f32 = if s.scourge >= 3 { 1.15 } else { 1.0 }
     let crit: f32 = if s.has_synergy(SYN_LUCKY_STAR) && (s.next_u32() % 100) < 35 { 1.8 } else { 1.0 }
-    let dmg = 7.5 * s.player.damage_mult * sc_wpn * crit
+    let dmg = 7.5 * s.player.damage_mult * sc_wpn * sc_bonus * crit
     let beam_rad: f32 = 18.0
 
     for i in 0u64..MAX_ENEMIES {
@@ -441,26 +468,26 @@ pub fn State.step_bugle_beam(mut s: State, dt: f32) {
 
 pub fn State.fire_weapon(mut s: State) -> bool {
     let wpn = s.player.primary_wpn
+    if s.player.dodge_timer > 0.06 {
+        return false
+    } else if s.player.dodge_timer > 0.0 {
+        s.player.dodge_timer = 0.0
+        s.player.dodge_recovery = DODGE_RECOVERY_SEC
+        s.player.body.in_air = false
+        s.player.z_hop = 0.0
+    }
+
     if wpn == WPN_BUGLE {
-        if s.player.dodge_timer > 0.06 { return false }
         s.step_bugle_beam(SIM_DT)
         return true
     }
 
     if s.player.fire_cd > 0.0 { return false }
-    if s.player.dodge_timer > 0.06 {
-        return false
-    } else if s.player.dodge_timer > 0.0 {
-        s.player.dodge_timer = 0.0
-        s.player.body.in_air = false
-        s.player.z_hop = 0.0
-    }
 
     let ang = s.player.aim_angle
     let ca = gota.math.cosf(ang)
     let sa = gota.math.sinf(ang)
-    let mx = s.player.body.x + ca * 26.0
-    let my = s.player.body.y - 4.0 + sa * 26.0
+    let (mx, my) = safe_muzzle_pos(s.grid, s.player.body.x, s.player.body.y - 4.0, ca, sa, 24.0)
     let sc_wpn: f32 = if s.player.primary_scourged { 1.5 } else { 1.0 }
     let crit: f32 = if s.has_synergy(SYN_LUCKY_STAR) && (s.next_u32() % 100) < 35 { 1.8 } else { 1.0 }
     let dmg_scale = s.player.damage_mult * sc_wpn * crit * (if s.scourge >= 3 { 1.15 } else { 1.0 })
@@ -565,6 +592,7 @@ pub fn State.fire_weapon(mut s: State) -> bool {
                 s.bullets[i].homing = 0.0
                 s.bullets[i].splits = false
                 s.bullets[i].wall_piercing = false
+                s.bullets[i].hit_mask = 0
                 s.reflected_shots += 1
                 reflected_any = true
                 s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, ang, 1.15, 0.20, 0.45, 1.0, 0.65)
@@ -666,19 +694,19 @@ pub fn State.damage_enemy(mut s: State, idx: u64, dmg: f32, kx: f32, ky: f32) {
 
     if kind == ENEMY_DON_CLOT && s.enemies[idx].hp > 0.0 {
         let ratio = s.enemies[idx].hp / gota.math.maxf(s.enemies[idx].max_hp, 1.0)
-        if s.floor >= 2 && s.enemies[idx].phase == 0 && ratio <= 0.65 {
-            s.enemies[idx].phase = 1
-            s.enemies[idx].squash = 0.45
-            s.trauma(0.42)
-            s.hitstop.trigger(0.05)
-            let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.85 * s.settings.sfx_vol, 0.92, 0.0)
-        } else if ratio <= 0.35 && ((s.floor == 1 && s.enemies[idx].phase == 0) || (s.floor >= 2 && s.enemies[idx].phase < 2)) {
+        if ratio <= 0.35 && ((s.floor == 1 && s.enemies[idx].phase == 0) || (s.floor >= 2 && s.enemies[idx].phase < 2)) {
             s.enemies[idx].phase = if s.floor >= 2 { 2 } else { 1 }
             s.enemies[idx].squash = 0.55
             s.trauma(0.50)
             s.hitstop.trigger(0.06)
             let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.85, 0.0)
             s.push_vfx(VFX_POP, s.enemies[idx].body.x, s.enemies[idx].body.y - 36.0, 0.0, -25.0, 0.0, 1.5, 0.45, 1.0, 0.45, 0.42)
+        } else if s.floor >= 2 && s.enemies[idx].phase == 0 && ratio <= 0.65 {
+            s.enemies[idx].phase = 1
+            s.enemies[idx].squash = 0.45
+            s.trauma(0.42)
+            s.hitstop.trigger(0.05)
+            let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.85 * s.settings.sfx_vol, 0.92, 0.0)
         }
     } else if kind == ENEMY_COLLECTOR_BOSS && s.enemies[idx].phase == 0 && s.enemies[idx].hp <= s.enemies[idx].max_hp * 0.50 && s.enemies[idx].hp > 0.0 {
         s.enemies[idx].phase = 1
@@ -744,6 +772,7 @@ pub fn State.damage_enemy(mut s: State, idx: u64, dmg: f32, kx: f32, ky: f32) {
             }
             s.rooms[s.current_room.to_u64()].cleared = true
             s.doors_locked = false
+            s.room_transition_cd = 0.60
             let _ = s.spawn_prop(PROP_PORTAL, ROOM_PIXEL_W * 0.5, ROOM_PIXEL_H * 0.5)
             s.spawn_pickup(PICKUP_HEART_FULL, ex - 20.0, ey + 12.0)
             let _ = s.sound.push(CUE_HEART_PICKUP, 0.90 * s.settings.sfx_vol, 1.0, 0.0)
@@ -846,7 +875,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
             if s.shop_offers[i].is_scourge_deal {
                 s.shop_offers[i].sold = true
                 s.player.damage_mult *= 1.5
-                s.player.primary_scourged = true
+                s.mark_weapon_scourged(s.player.primary_wpn)
                 s.add_scourge(1)
                 s.trauma(0.32)
                 s.push_vfx(VFX_POP, s.shop_offers[i].x, s.shop_offers[i].y - 18.0, 0.0, -25.0, 0.0, 1.1, 0.36, 0.92, 0.25, 0.45)
@@ -858,7 +887,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
                 let k = s.shop_offers[i].kind
                 if k == 0 {
                     s.player.synergies = s.player.synergies | SYN_CHERRY_TONIC
-                    s.player.max_hearts_half = std.num.min(s.player.max_hearts_half + 2, 16)
+                    s.player.max_hearts_half = std.num.min(s.player.max_hearts_half + 2, 14)
                     s.player.hearts_half = std.num.min(s.player.hearts_half + 4, s.player.max_hearts_half)
                     let _ = s.sound.push(CUE_HEART_PICKUP, 0.85 * s.settings.sfx_vol, 1.0, 0.0)
                 } else if k == 1 {
@@ -869,9 +898,10 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
                     let _ = s.sound.push(CUE_COIN_CHIME, 0.85 * s.settings.sfx_vol, 1.1, 0.0)
                 } else {
                     s.player.synergies = s.player.synergies | SYN_LUCKY_STAR | SYN_BOUNCY_RUBBER
-                    s.player.max_hearts_half = std.num.min(s.player.max_hearts_half + 2, 16)
+                    s.player.max_hearts_half = std.num.min(s.player.max_hearts_half + 2, 14)
                     s.player.hearts_half = s.player.max_hearts_half
                     s.player.secondary_wpn = if s.floor == 1 { WPN_SYRINGE } else { WPN_BUGLE }
+                    s.sync_weapon_scourge()
                     let _ = s.sound.push(CUE_HEART_PICKUP, 0.90 * s.settings.sfx_vol, 1.12, 0.0)
                 }
                 s.push_vfx(VFX_SPARK, s.shop_offers[i].x, s.shop_offers[i].y - 16.0, 0.0, -20.0, 0.0, 1.1, 0.32, 1.0, 0.92, 0.45)
@@ -897,14 +927,14 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
             let is_secret = s.rooms[s.current_room.to_u64()].kind == ROOM_KIND_SECRET
             if is_secret {
                 s.player.primary_wpn = if s.floor == 2 { WPN_BUGLE } else { WPN_SYRINGE }
-                s.player.primary_scourged = true
+                s.mark_weapon_scourged(s.player.primary_wpn)
                 s.player.synergies = s.player.synergies | SYN_BOUNCY_RUBBER | SYN_NITRO_FUSE
                 s.player.damage_mult *= 1.30
                 s.add_score(500)
                 let _ = s.sound.push(CUE_HEART_PICKUP, 0.92 * s.settings.sfx_vol, 1.1, 0.0)
             } else {
                 s.player.primary_wpn = if s.floor == 1 { WPN_TOMMY } else if s.floor == 2 { WPN_SYRINGE } else { WPN_BUGLE }
-                s.player.primary_scourged = true
+                s.mark_weapon_scourged(s.player.primary_wpn)
                 s.player.damage_mult *= 1.25
                 s.add_scourge(2)
                 if s.floor < 3 {
@@ -948,7 +978,8 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
         s.player.bombs -= 1
         let ca = gota.math.cosf(s.player.aim_angle)
         let sa = gota.math.sinf(s.player.aim_angle)
-        s.spawn_bomb(true, px + ca * 18.0, py + sa * 18.0, ca * 220.0, sa * 220.0, 0.90)
+        let (bx, by) = safe_muzzle_pos(s.grid, px, py, ca, sa, 18.0)
+        s.spawn_bomb(true, bx, by, ca * 220.0, sa * 220.0, 0.90)
         let _ = s.sound.push(CUE_MALLET_SWING, 0.70 * s.settings.sfx_vol, 1.15, 0.0)
         return true
     }
@@ -1114,13 +1145,23 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
             s.enemies[i].state_timer -= dt
             if s.enemies[i].state_timer <= 0.0 {
                 s.push_vfx(VFX_DUST, ex, ey, 0.0, 0.0, 0.0, 1.1, 0.28, 0.55, 0.92, 1.0)
-                let ang = s.rand_range(0.0, gota.math.TAU)
-                let nx = gota.math.clampf(px + gota.math.cosf(ang) * 195.0, TILE_SIZE * 2.0, ROOM_PIXEL_W - TILE_SIZE * 2.0)
-                let ny = gota.math.clampf(py + gota.math.sinf(ang) * 155.0, TILE_SIZE * 2.0, ROOM_PIXEL_H - TILE_SIZE * 2.0)
-                s.enemies[i].body.x = nx
-                s.enemies[i].body.y = ny
+                let best_x = ex
+                let best_y = ey
+                for _ in 0u32..12u32 {
+                    let ang = s.rand_range(0.0, gota.math.TAU)
+                    let cx_t = gota.math.clampf(px + gota.math.cosf(ang) * 195.0, TILE_SIZE * 2.0, ROOM_PIXEL_W - TILE_SIZE * 2.0)
+                    let cy_t = gota.math.clampf(py + gota.math.sinf(ang) * 155.0, TILE_SIZE * 2.0, ROOM_PIXEL_H - TILE_SIZE * 2.0)
+                    let tk = s.grid.tile_at_world(cx_t, cy_t)
+                    if tk != gota.physics.TILE_SOLID && tk != gota.physics.TILE_CHASM {
+                        best_x = cx_t
+                        best_y = cy_t
+                        break
+                    }
+                }
+                s.enemies[i].body.x = best_x
+                s.enemies[i].body.y = best_y
                 s.enemies[i].squash = 0.45
-                s.push_vfx(VFX_DUST, nx, ny, 0.0, 0.0, 0.0, 1.1, 0.28, 0.65, 0.45, 1.0)
+                s.push_vfx(VFX_DUST, best_x, best_y, 0.0, 0.0, 0.0, 1.1, 0.28, 0.65, 0.45, 1.0)
                 s.enemies[i].state_timer = 2.4 / spd_boost
                 s.enemies[i].telegraph = 0.34
             } else if s.enemies[i].telegraph > 0.0 {
@@ -1244,8 +1285,10 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                     let sy = ey + gota.math.sinf(oa) * shield_r
                     let sdx = px - sx
                     let sdy = py - sy
-                    if sdx * sdx + sdy * sdy <= 22.0 * 22.0 {
-                        let _ = s.damage_player(2, (sdx / 22.0) * 240.0, (sdy / 22.0) * 240.0)
+                    let sd2 = sdx * sdx + sdy * sdy
+                    if sd2 <= 22.0 * 22.0 {
+                        let sd = gota.math.maxf(gota.math.sqrtf(sd2), 1.0)
+                        let _ = s.damage_player(2, (sdx / sd) * 240.0, (sdy / sd) * 240.0)
                     }
                 }
             }
@@ -1377,9 +1420,12 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
         return
     }
 
+    let (vw, vh) = virtual_viewport(s.vp_w, s.vp_h)
+    let vscale = if s.vp_h > 1.0 { vh / s.vp_h } else { 1.0 }
+
     let eff_dt = s.hitstop.step(dt)
     if eff_dt <= 0.0 {
-        s.cam.step(s.player.body.x, s.player.body.y, s.player.aim_x, s.player.aim_y, s.vp_w, s.vp_h, cam2d_config(), dt)
+        s.cam.step(s.player.body.x, s.player.body.y, s.player.aim_x, s.player.aim_y, vw, vh, cam2d_config(), dt)
         return
     }
 
@@ -1474,13 +1520,6 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
         }
     }
 
-    let pbody = s.player.body
-    let mres = gota.physics.move_and_slide_aabb(s.grid, mut pbody, eff_dt, 11.0)
-    s.player.body = pbody
-    if mres.over_chasm && !s.player.body.in_air {
-        let _ = s.damage_player(1, -s.player.body.vx * 0.5, -s.player.body.vy * 0.5)
-    }
-
     for i in 0u64..MAX_PROPS {
         if !s.props[i].active { continue }
         if s.props[i].bounce > 0.0 {
@@ -1497,14 +1536,6 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
                 s.props[i].active = false
                 s.detonate_explosion(kx, ky, 112.0, 58.0, false)
                 continue
-            }
-        }
-        if s.props[i].kind == PROP_PORTAL && s.room_transition_cd <= 0.0 {
-            let pdx = s.player.body.x - s.props[i].x
-            let pdy = s.player.body.y - s.props[i].y
-            if pdx * pdx + pdy * pdy <= 34.0 * 34.0 {
-                s.advance_to_next_floor()
-                return
             }
         }
         if s.props[i].kind == PROP_RBC || s.props[i].kind == PROP_CRATE || s.props[i].kind == PROP_KEG {
@@ -1528,13 +1559,55 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
         }
     }
 
-    let (aim_wx, aim_wy) = s.cam.screen_to_world(s.ptr_x, s.ptr_y, s.vp_w, s.vp_h)
-    s.player.aim_x = aim_wx
-    s.player.aim_y = aim_wy
-    s.player.aim_angle = gota.math.atan2f(aim_wy - s.player.body.y, aim_wx - s.player.body.x)
-    s.player.facing = if aim_wx >= s.player.body.x { 1.0 } else { -1.0 }
+    let pbody = s.player.body
+    let mres = gota.physics.move_and_slide_aabb(s.grid, mut pbody, eff_dt, 11.0)
+    pbody.x = gota.math.clampf(pbody.x, TILE_SIZE + pbody.half_w + 0.5, ROOM_PIXEL_W - TILE_SIZE - pbody.half_w - 0.5)
+    pbody.y = gota.math.clampf(pbody.y, TILE_SIZE + pbody.half_h + 0.5, ROOM_PIXEL_H - TILE_SIZE - pbody.half_h - 0.5)
+    s.player.body = pbody
 
-    if s.ptr_down {
+    if mres.over_chasm && !s.player.body.in_air {
+        let _ = s.damage_player(1, 0.0, 0.0)
+        s.player.body.x = s.player.last_safe_x
+        s.player.body.y = s.player.last_safe_y
+        s.player.body.vx = 0.0
+        s.player.body.vy = 0.0
+        s.player.body.kb_x = 0.0
+        s.player.body.kb_y = 0.0
+    } else if !s.player.body.in_air {
+        let cur_tk = s.grid.tile_at_world(s.player.body.x, s.player.body.y)
+        if cur_tk != gota.physics.TILE_CHASM && cur_tk != gota.physics.TILE_SOLID {
+            s.player.last_safe_x = s.player.body.x
+            s.player.last_safe_y = s.player.body.y
+        }
+    }
+
+    for i in 0u64..MAX_PROPS {
+        if s.props[i].active && s.props[i].kind == PROP_PORTAL && s.room_transition_cd <= 0.0 {
+            let pdx = s.player.body.x - s.props[i].x
+            let pdy = s.player.body.y - s.props[i].y
+            if pdx * pdx + pdy * pdy <= 34.0 * 34.0 {
+                s.advance_to_next_floor()
+                return
+            }
+        }
+    }
+
+    let (gp_rx, gp_ry) = s.input.look_axes()
+    let gp_aim_len2 = gp_rx * gp_rx + gp_ry * gp_ry
+    if s.input.pad.connected && gp_aim_len2 > 0.04 {
+        s.player.aim_angle = gota.math.atan2f(gp_ry, gp_rx)
+        s.player.aim_x = s.player.body.x + gota.math.cosf(s.player.aim_angle) * 160.0
+        s.player.aim_y = s.player.body.y + gota.math.sinf(s.player.aim_angle) * 160.0
+    } else {
+        let (aim_wx, aim_wy) = s.cam.screen_to_world(s.ptr_x * vscale, s.ptr_y * vscale, vw, vh)
+        s.player.aim_x = aim_wx
+        s.player.aim_y = aim_wy
+        s.player.aim_angle = gota.math.atan2f(aim_wy - s.player.body.y, aim_wx - s.player.body.x)
+    }
+    s.player.facing = if s.player.aim_x >= s.player.body.x { 1.0 } else { -1.0 }
+
+    let wants_fire = s.ptr_down || (s.input.pad.connected && s.input.pad.rt > 0.35)
+    if wants_fire {
         let _ = s.fire_weapon()
     }
 
@@ -1548,7 +1621,7 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
             let (dx_w, dy_w) = door_world_pos(d)
             let ddx = s.player.body.x - dx_w
             let ddy = s.player.body.y - dy_w
-            if ddx * ddx + ddy * ddy <= 50.0 * 50.0 {
+            if ddx * ddx + ddy * ddy <= 54.0 * 54.0 {
                 let enter_from = ((d + 2) % 4).to_i32()
                 s.load_room(nb.to_u32(), enter_from)
                 return
@@ -1650,18 +1723,21 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
 
         if s.bullets[i].from_player {
             let n_hits = s.spatial.query_circle(s.bullets[i].x, s.bullets[i].y, s.bullets[i].radius, mut hits)
-            if n_hits > 0 {
-                let eidx = hits[0].to_u64()
-                if !(s.bullets[i].piercing && s.bullets[i].last_hit_enemy == eidx.to_i32()) {
-                    let spd = gota.math.maxf(gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy), 1.0)
-                    let kb = if s.bullets[i].reflected { 260.0 } else if s.bullets[i].piercing { 180.0 } else { 130.0 }
-                    s.damage_enemy(eidx, s.bullets[i].damage, (s.bullets[i].vx / spd) * kb, (s.bullets[i].vy / spd) * kb)
-                    s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, s.bullets[i].rot, 0.85, 0.15, 1.0, 0.92, 0.50)
-                    if s.bullets[i].piercing {
-                        s.bullets[i].last_hit_enemy = eidx.to_i32()
-                    } else {
-                        s.bullets[i].active = false
-                    }
+            for hk in 0u32..n_hits {
+                if !s.bullets[i].active { break }
+                let eidx_u32 = hits[hk.to_u64()]
+                let eidx = eidx_u32.to_u64()
+                if eidx >= MAX_ENEMIES || !s.enemies[eidx].active { continue }
+                let bit = 1u32 << eidx_u32
+                if (s.bullets[i].hit_mask & bit) != 0 { continue }
+                s.bullets[i].hit_mask = s.bullets[i].hit_mask | bit
+                let spd = gota.math.maxf(gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy), 1.0)
+                let kb = if s.bullets[i].reflected { 260.0 } else if s.bullets[i].piercing { 180.0 } else { 130.0 }
+                s.damage_enemy(eidx, s.bullets[i].damage, (s.bullets[i].vx / spd) * kb, (s.bullets[i].vy / spd) * kb)
+                s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, s.bullets[i].rot, 0.85, 0.15, 1.0, 0.92, 0.50)
+                if !s.bullets[i].piercing {
+                    s.bullets[i].active = false
+                    break
                 }
             }
         } else if !s.is_invulnerable() {
@@ -1803,25 +1879,28 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
         }
     }
 
-    s.cam.step(s.player.body.x, s.player.body.y, s.player.aim_x, s.player.aim_y, s.vp_w, s.vp_h, cam2d_config(), eff_dt)
-    let half_vw = (960.0 * 0.5) / s.cam.effective_zoom()
-    let half_vh = (540.0 * 0.5) / s.cam.effective_zoom()
+    s.cam.step(s.player.body.x, s.player.body.y, s.player.aim_x, s.player.aim_y, vw, vh, cam2d_config(), eff_dt)
+    let half_vw = (vw * 0.5) / s.cam.effective_zoom()
+    let half_vh = (vh * 0.5) / s.cam.effective_zoom()
     if ROOM_PIXEL_W > half_vw * 2.0 {
-        s.cam.x = gota.math.clampf(s.cam.x, half_vw - 36.0, ROOM_PIXEL_W - half_vw + 36.0)
+        s.cam.x = gota.math.clampf(s.cam.x, half_vw - 24.0, ROOM_PIXEL_W - half_vw + 24.0)
     } else {
         s.cam.x = ROOM_PIXEL_W * 0.5
     }
     if ROOM_PIXEL_H > half_vh * 2.0 {
-        s.cam.y = gota.math.clampf(s.cam.y, half_vh - 28.0, ROOM_PIXEL_H - half_vh + 28.0)
+        s.cam.y = gota.math.clampf(s.cam.y, half_vh - 16.0, ROOM_PIXEL_H - half_vh + 16.0)
     } else {
         s.cam.y = ROOM_PIXEL_H * 0.5
     }
 }
 
 pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
-    s.shot_mode = shot_id
-    if shot_id == SHOT_NONE { return }
+    if shot_id == SHOT_NONE || shot_id > SHOT_SETTINGS {
+        s.shot_mode = SHOT_NONE
+        return
+    }
     s.init_run(0xF1B2_2026u32)
+    s.shot_mode = shot_id
 
     if shot_id == SHOT_TITLE {
         s.mode = MODE_TITLE
@@ -1864,6 +1943,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         s.player.facing = 1.0
         s.player.primary_wpn = WPN_BLUNDERBUSS
         s.player.secondary_wpn = WPN_MALLET
+        s.sync_weapon_scourge()
         s.player.hearts_half = 10
         s.player.coins = 42
         s.player.keys = 2
@@ -1898,7 +1978,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         s.push_vfx(VFX_POP, cx + 108.0, cy - 92.0, 0.0, 0.0, -0.10, 1.15, 0.55, 1.0, 0.96, 0.88)
         s.push_decal(UV_DECAL_BLOOD, cx + 150.0, cy + 62.0, 56.0, 0.4, 0.78)
         s.push_decal(UV_DECAL_PLASMA, cx - 120.0, cy + 95.0, 58.0, -0.3, 0.72)
-        s.muzzle_light_t = 0.14
+        s.muzzle_light_t = 0.08
         s.muzzle_light_x = cx - 96.0
         s.muzzle_light_y = cy + 6.0
         s.cam.x = cx
@@ -1929,8 +2009,8 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         s.player.aim_angle = -0.15
         s.player.facing = 1.0
         s.player.primary_wpn = WPN_BUGLE
-        s.player.primary_scourged = true
         s.player.secondary_wpn = WPN_SYRINGE
+        s.mark_weapon_scourged(WPN_BUGLE)
         s.player.synergies = SYN_BANDOLIER | SYN_BOUNCY_RUBBER
         s.player.hearts_half = 11
         s.player.coins = 74
@@ -1958,7 +2038,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         let _ = s.spawn_bullet_ex(false, BULLET_SCOURGE, cx + 52.0, cy + 72.0, -195.0, -35.0, 9.0, 2.0, 2.0, 0.0, false, 0, false, true)
         s.push_vfx(VFX_POP, cx + 165.0, cy - 78.0, 0.0, 0.0, 0.06, 1.15, 0.50, 1.0, 0.90, 0.45)
         s.push_decal(UV_DECAL_INK, cx + 155.0, cy + 12.0, 58.0, 0.3, 0.78)
-        s.muzzle_light_t = 0.14
+        s.muzzle_light_t = 0.08
         s.muzzle_light_x = cx + 175.0
         s.muzzle_light_y = cy - 26.0
         s.cam.x = cx
@@ -1985,8 +2065,8 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         s.player.aim_angle = -0.24
         s.player.facing = 1.0
         s.player.primary_wpn = WPN_SYRINGE
-        s.player.primary_scourged = true
         s.player.secondary_wpn = WPN_BUGLE
+        s.mark_weapon_scourged(WPN_SYRINGE)
         s.player.synergies = SYN_CHERRY_TONIC | SYN_BANDOLIER | SYN_LUCKY_STAR | SYN_NITRO_FUSE
         s.player.hearts_half = 11
         s.player.max_hearts_half = 14
@@ -2008,6 +2088,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
             }
         }
         s.boss_beam_active = true
+        s.boss_beam_angle = 3.30
         s.boss_beam_x0 = cx + 120.0
         s.boss_beam_y0 = cy - 28.0
         s.boss_beam_x1 = cx - 355.0
@@ -2023,7 +2104,7 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         let _ = s.spawn_bullet_ex(true, BULLET_MARIGOLD, cx - 80.0, cy + 32.0, 820.0, -195.0, 8.5, 42.0, 1.0, 0.0, false, 0, true, false)
         s.push_vfx(VFX_POP, cx + 45.0, cy - 92.0, 0.0, 0.0, 0.08, 1.25, 0.55, 1.0, 0.92, 0.80)
         s.push_decal(UV_DECAL_SCORCH, cx + 40.0, cy + 44.0, 92.0, 0.2, 0.85)
-        s.blast_light_t = 0.22
+        s.blast_light_t = 0.14
         s.blast_light_x = cx + 120.0
         s.blast_light_y = cy - 18.0
         s.cam.x = cx

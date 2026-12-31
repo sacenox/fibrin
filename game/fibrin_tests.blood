@@ -29,6 +29,7 @@ priv fn make_test_state() -> State {
         ptr_down: false
         ptr_pressed: false
         ptr_released: false
+        active_slider: 0
         rmb_pressed: false
         swap_queued: false
         vp_w: 1280.0
@@ -66,6 +67,7 @@ priv fn make_test_state() -> State {
         blast_light_t: 0.0
         blast_light_x: 0.0
         blast_light_y: 0.0
+        casing_head: 0
         player: EMPTY_PLAYER
         grid: gota.physics.EMPTY_TILE_GRID_2D
         tilemap: gota.sprite.EMPTY_TILEMAP_2D
@@ -684,4 +686,350 @@ test "settings persistence roundtrip and all eight shot presets emit clean comma
         assert n > 10
         assert n < 4096
     }
+}
+
+test "120-seed 3-floor dungeon fuzzer verifies leaf treasure and zero boss softlocks" {
+    let s = make_test_state()
+    for seed in 1u32..=120u32 {
+        s.init_run(seed * 7919 + 17)
+        for fl in 1u32..=MAX_FLOORS {
+            assert s.floor == fl
+            assert s.room_reachable_count() == s.room_count
+            for i in 0u32..s.room_count {
+                let rn = s.rooms[i.to_u64()]
+                for d in 0u32..4u32 {
+                    let nb = rn.doors[d.to_u64()]
+                    if nb >= 0 {
+                        assert s.rooms[nb.to_u64()].doors[opposite_dir(d).to_u64()] == i.to_i32()
+                    }
+                }
+                if rn.kind == ROOM_KIND_TREASURE {
+                    assert s.room_degree(i) == 1
+                }
+            }
+            assert s.boss_reachable_without_treasure_or_secret()
+            if fl < MAX_FLOORS {
+                s.advance_to_next_floor()
+            }
+        }
+    }
+}
+
+test "brass syringe hit_mask pierces three clustered overlapping enemies once each" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    s.player.body.x = 240.0
+    s.player.body.y = 312.0
+    s.player.aim_angle = 0.0
+    s.player.primary_wpn = WPN_SYRINGE
+    let e1 = s.spawn_enemy(ENEMY_THUG, 350.0, 312.0, false)
+    let e2 = s.spawn_enemy(ENEMY_THUG, 356.0, 314.0, false)
+    let e3 = s.spawn_enemy(ENEMY_THUG, 362.0, 310.0, false)
+    s.enemies[e1.to_u64()].hp = 120.0
+    s.enemies[e2.to_u64()].hp = 120.0
+    s.enemies[e3.to_u64()].hp = 120.0
+    assert s.fire_weapon()
+    for _ in 0u32..36u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.enemies[e1.to_u64()].hp < 90.0 && s.enemies[e1.to_u64()].hp > 50.0
+    assert s.enemies[e2.to_u64()].hp < 90.0 && s.enemies[e2.to_u64()].hp > 50.0
+    assert s.enemies[e3.to_u64()].hp < 90.0 && s.enemies[e3.to_u64()].hp > 50.0
+}
+
+test "point-blank wall shot spawns outside solid wall and bouncy rubber rebounds" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    s.player.synergies = SYN_BOUNCY_RUBBER
+    s.player.primary_wpn = WPN_SIPHON
+    s.player.body.x = TILE_SIZE + s.player.body.half_w + 1.0
+    s.player.body.y = ROOM_PIXEL_H * 0.5
+    s.player.aim_angle = gota.math.PI
+    assert s.fire_weapon()
+    assert s.bullets[0].active
+    assert s.grid.tile_at_world(s.bullets[0].x, s.bullets[0].y) != gota.physics.TILE_SOLID
+    for _ in 0u32..6u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.bullets[0].active
+    assert s.bullets[0].vx > 0.0
+}
+
+test "late dodge-roll cancel enforces recovery and chasm fall respawns on safe tile" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.primary_wpn = WPN_BUGLE
+    assert s.start_dodge(1.0, 0.0)
+    s.player.dodge_timer = 0.05
+    assert s.fire_weapon()
+    assert s.player.dodge_timer == 0.0
+    assert s.player.dodge_recovery >= DODGE_RECOVERY_SEC - 0.001
+
+    s.clear_room_entities()
+    s.player.dodge_recovery = 0.0
+    s.player.hurt_invuln = 0.0
+    s.player.last_safe_x = 240.0
+    s.player.last_safe_y = 312.0
+    s.grid.set(9, 6, gota.physics.TILE_CHASM)
+    s.player.body.x = 9.5 * TILE_SIZE
+    s.player.body.y = 6.5 * TILE_SIZE
+    let hp0 = s.player.hearts_half
+    s.step_fixed(SIM_DT)
+    assert s.player.hearts_half == hp0 - 1
+    assert gota.math.absf(s.player.body.x - 240.0) < 1.0
+    assert gota.math.absf(s.player.body.y - 312.0) < 1.0
+}
+
+test "plasma puddle slip damping slows deceleration compared to normal floor" {
+    let s1 = make_test_state()
+    s1.mode = MODE_PLAY
+    s1.player.body.x = 6.5 * TILE_SIZE
+    s1.player.body.y = 6.5 * TILE_SIZE
+    s1.player.body.vx = 240.0
+    s1.step_fixed(SIM_DT)
+    let v_normal = s1.player.body.vx
+
+    let s2 = make_test_state()
+    s2.mode = MODE_PLAY
+    s2.player.body.x = 3.5 * TILE_SIZE
+    s2.player.body.y = 3.5 * TILE_SIZE
+    s2.player.body.vx = 240.0
+    s2.step_fixed(SIM_DT)
+    let v_slip = s2.player.body.vx
+
+    assert v_slip > v_normal + 12.0
+}
+
+test "bugle ray-horn scales damage with scourge tier 3 and tick rate with bandolier" {
+    let s1 = make_test_state()
+    s1.mode = MODE_PLAY
+    s1.clear_room_entities()
+    s1.player.body.x = 240.0
+    s1.player.body.y = 312.0
+    s1.player.aim_angle = 0.0
+    s1.player.primary_wpn = WPN_BUGLE
+    let e1 = s1.spawn_enemy(ENEMY_THUG, 420.0, 312.0, false)
+    s1.enemies[e1.to_u64()].hp = 200.0
+    s1.bugle_tick_cd = 0.0
+    assert s1.fire_weapon()
+    let d_base = 200.0 - s1.enemies[e1.to_u64()].hp
+
+    let s2 = make_test_state()
+    s2.mode = MODE_PLAY
+    s2.clear_room_entities()
+    s2.scourge = 4
+    s2.player.fire_rate_mult = 1.25
+    s2.player.body.x = 240.0
+    s2.player.body.y = 312.0
+    s2.player.aim_angle = 0.0
+    s2.player.primary_wpn = WPN_BUGLE
+    let e2 = s2.spawn_enemy(ENEMY_THUG, 420.0, 312.0, false)
+    s2.enemies[e2.to_u64()].hp = 200.0
+    s2.bugle_tick_cd = 0.0
+    assert s2.fire_weapon()
+    let d_scourge = 200.0 - s2.enemies[e2.to_u64()].hp
+
+    assert d_scourge > d_base * 1.12
+    assert s2.bugle_tick_cd < s1.bugle_tick_cd
+}
+
+test "plasma phantom teleports always land on safe non-solid non-chasm tiles" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    for tx in 2u32..8u32 {
+        s.grid.set(tx.to_i32(), 4, gota.physics.TILE_CHASM)
+        s.grid.set(tx.to_i32(), 8, gota.physics.TILE_CHASM)
+    }
+    let ph = s.spawn_enemy(ENEMY_PHANTOM, 620.0, 300.0, false)
+    assert ph >= 0
+    for _ in 0u32..12u32 {
+        s.enemies[ph.to_u64()].state_timer = 0.005
+        s.step_fixed(SIM_DT)
+        let tile = s.grid.tile_at_world(s.enemies[ph.to_u64()].body.x, s.enemies[ph.to_u64()].body.y)
+        assert tile != gota.physics.TILE_SOLID
+        assert tile != gota.physics.TILE_CHASM
+    }
+}
+
+test "don clot jump-slam emits dual rings and homing skull splits into 8-way ring" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    let b = s.spawn_enemy(ENEMY_DON_CLOT, 520.0, 300.0, false)
+    assert b >= 0
+    s.enemies[b.to_u64()].z_hop = 20.0
+    s.enemies[b.to_u64()].vz = -200.0
+    for _ in 0u32..20u32 {
+        s.step_fixed(SIM_DT)
+    }
+    let ring_n: u32 = 0
+    for i in 0u64..MAX_BULLETS {
+        if s.bullets[i].active && !s.bullets[i].from_player { ring_n += 1 }
+    }
+    assert ring_n >= 16
+
+    s.clear_room_entities()
+    s.player.body.x = 180.0
+    s.player.body.y = 180.0
+    let _ = s.spawn_bullet(false, BULLET_SCOURGE, 450.0, 300.0, 120.0, 0.0, 9.0, 2.0, 0.02, 2.0, true, 0)
+    for _ in 0u32..6u32 {
+        s.step_fixed(SIM_DT)
+    }
+    let split_n: u32 = 0
+    for i in 0u64..MAX_BULLETS {
+        if s.bullets[i].active && !s.bullets[i].from_player { split_n += 1 }
+    }
+    assert split_n == 8
+}
+
+test "collector boss orbiting shields knock back cleanly and sweeping beam hits player" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    let cb = s.spawn_enemy(ENEMY_COLLECTOR_BOSS, 456.0, 312.0, false)
+    assert cb >= 0
+    s.enemies[cb.to_u64()].orbit_angle = 0.0
+    s.player.body.x = 456.0 + 82.0
+    s.player.body.y = 312.0
+    s.player.hurt_invuln = 0.0
+    let hp0 = s.player.hearts_half
+    s.step_fixed(SIM_DT)
+    assert s.player.hearts_half == hp0 - 2
+    assert s.player.body.kb_x > 100.0 && s.player.body.kb_x < 320.0
+
+    s.hitstop = gota.physics.EMPTY_HITSTOP_CLOCK
+    s.player.hurt_invuln = 0.0
+    s.player.body.x = 620.0
+    s.player.body.y = 312.0
+    s.boss_beam_timer = 0.30
+    s.boss_beam_angle = 0.0
+    let hp1 = s.player.hearts_half
+    s.step_fixed(SIM_DT)
+    assert s.boss_beam_active
+    assert s.player.hearts_half == hp1 - 2
+}
+
+test "player death enters knockout summary and killing mad shopkeeper unlocks room" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.hearts_half = 1
+    s.player.hurt_invuln = 0.0
+    assert s.damage_player(1, 0.0, 0.0)
+    assert s.mode == MODE_SUMMARY
+    assert !s.victory
+
+    let s2 = make_test_state()
+    s2.mode = MODE_PLAY
+    let shop_idx: u32 = 0
+    for i in 0u32..s2.room_count {
+        if s2.rooms[i.to_u64()].kind == ROOM_KIND_SHOP {
+            shop_idx = i
+            break
+        }
+    }
+    s2.load_room(shop_idx, -1)
+    for i in 0u64..MAX_PROPS {
+        if s2.props[i].active && s2.props[i].kind == PROP_SHOPKEEPER {
+            s2.damage_prop(i, 10.0)
+            break
+        }
+    }
+    assert s2.doors_locked
+    for i in 0u64..MAX_ENEMIES {
+        if s2.enemies[i].active && s2.enemies[i].kind == ENEMY_SHOPKEEPER_MAD {
+            s2.damage_enemy(i, 999.0, 0.0, 0.0)
+            break
+        }
+    }
+    assert !s2.doors_locked
+}
+
+test "virtual viewport twin-stick aim has zero angular drift across 720p 1080p and dpr2" {
+    let ws = [1280.0f32, 1920.0f32, 2560.0f32]
+    let hs = [720.0f32, 1080.0f32, 1440.0f32]
+    for k in 0u64..3u64 {
+        let s = make_test_state()
+        s.mode = MODE_PLAY
+        s.vp_w = ws[k]
+        s.vp_h = hs[k]
+        s.player.body.x = ROOM_PIXEL_W * 0.5
+        s.player.body.y = ROOM_PIXEL_H * 0.5
+        s.cam.x = ROOM_PIXEL_W * 0.5
+        s.cam.y = ROOM_PIXEL_H * 0.5
+        let (vw, vh) = virtual_viewport(s.vp_w, s.vp_h)
+        let target_wx = s.player.body.x + 180.0
+        let target_wy = s.player.body.y - 110.0
+        let (vx, vy) = s.cam.world_to_screen(target_wx, target_wy, vw, vh)
+        s.ptr_x = vx * (s.vp_w / vw)
+        s.ptr_y = vy * (s.vp_h / vh)
+        s.step_fixed(SIM_DT)
+        let expected = gota.math.atan2f(target_wy - s.player.body.y, target_wx - s.player.body.x)
+        let err = gota.math.absf(s.player.aim_angle - expected)
+        assert err < 0.01
+    }
+}
+
+test "ffi guards reject nan pointers invalid shots out-of-play hotkeys and sync mute" {
+    let s = make_test_state()
+    let nan = 0.0f32 / 0.0f32
+    let x0 = s.ptr_x
+    let y0 = s.ptr_y
+    input_pointer(mut s, 1, nan, nan, 0, 0.0)
+    assert s.ptr_x == x0 && s.ptr_y == y0
+    input_pointer(mut s, 99, 100.0, 100.0, 0, 0.0)
+    assert s.ptr_x == x0 && s.ptr_y == y0
+
+    let mode0 = s.mode
+    set_shot(mut s, 99)
+    assert s.shot_mode == SHOT_NONE
+    assert s.mode == mode0
+
+    s.apply_shot_preset(SHOT_COMBAT)
+    assert s.shot_mode == SHOT_COMBAT
+    s.init_run(42)
+    assert s.shot_mode == SHOT_NONE
+
+    s.mode = MODE_TITLE
+    let w0 = s.player.primary_wpn
+    input_key(mut s, 53, 0, 1, 0)
+    assert s.player.primary_wpn == w0
+
+    load_save(mut s, nan, nan, 1, 1, 500)
+    assert gota.math.absf(get_music_vol(s) - 0.72) < 0.001
+    assert gota.math.absf(get_sfx_vol(s) - 0.85) < 0.001
+
+    assert is_muted(s) == 0
+    s.sound.muted = true
+    assert is_muted(s) == 1
+}
+
+test "reserved player bullet slots per-weapon scourge and casing ring overwrite hold under load" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    for _ in 0u64..MAX_BULLETS {
+        let _ = s.spawn_bullet(false, BULLET_CHERRY, 200.0, 200.0, 10.0, 0.0, 6.0, 1.0, 5.0, 0.0, false, 0)
+    }
+    let pslot = s.spawn_bullet(true, BULLET_MARIGOLD, 300.0, 300.0, 400.0, 0.0, 6.0, 10.0, 1.0, 0.0, false, 0)
+    assert pslot >= 0 && pslot < PLAYER_BULLET_RESERVED.to_i32()
+
+    s.player.primary_wpn = WPN_BLUNDERBUSS
+    s.player.secondary_wpn = WPN_SIPHON
+    s.player.wpn_scourged_mask = 1u32 << WPN_BLUNDERBUSS
+    s.sync_weapon_scourge()
+    assert s.player.primary_scourged
+    s.swap_weapons()
+    assert !s.player.primary_scourged
+    s.player.weapon_swap_cd = 0.0
+    s.swap_weapons()
+    assert s.player.primary_scourged
+
+    for k in 0u32..70u32 {
+        s.spawn_casing(100.0 + k.to_f32(), 200.0, 0.0)
+    }
+    assert s.casings[0].active
+    assert s.casings[0].x > 140.0
 }

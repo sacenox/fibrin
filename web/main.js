@@ -51,12 +51,14 @@ function loadSaved(blood, statePtr) {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) return;
   const saved = JSON.parse(raw);
-  const musicVol = typeof saved.musicVol === 'number' ? saved.musicVol : 0.72;
-  const sfxVol = typeof saved.sfxVol === 'number' ? saved.sfxVol : 0.85;
-  const shake = saved.shake === false ? 0 : 1;
-  const grain = saved.grain === false ? 0 : 1;
-  const bestScore = typeof saved.bestScore === 'number' ? saved.bestScore : 0;
-  blood.fibrin_load_save?.(statePtr, musicVol, sfxVol, shake, grain, bestScore | 0);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  const musicVol = typeof saved.musicVol === 'number' && Number.isFinite(saved.musicVol) ? saved.musicVol : 0.72;
+  const sfxVol = typeof saved.sfxVol === 'number' && Number.isFinite(saved.sfxVol) ? saved.sfxVol : 0.85;
+  const shake = typeof saved.shake === 'boolean' ? (saved.shake ? 1 : 0) : 1;
+  const grain = typeof saved.grain === 'boolean' ? (saved.grain ? 1 : 0) : 1;
+  const rawBest = typeof saved.bestScore === 'number' && Number.isFinite(saved.bestScore) ? Math.trunc(saved.bestScore) : 0;
+  const bestScore = Math.max(0, Math.min(2147483647, rawBest));
+  blood.fibrin_load_save?.(statePtr, musicVol, sfxVol, shake, grain, bestScore);
 }
 
 function saveState(blood, statePtr) {
@@ -70,6 +72,8 @@ function saveState(blood, statePtr) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   blood.fibrin_clear_save_dirty?.(statePtr);
 }
+
+let lastMuted = null;
 
 bootGame({
   wasmUrl: 'fibrin.wasm',
@@ -91,6 +95,13 @@ bootGame({
       blood.fibrin_set_shot?.(statePtr, SHOT_IDS[shot]);
     }
   },
+  onFrame: ({ blood, statePtr, audio }) => {
+    const muted = Boolean(blood.fibrin_is_muted?.(statePtr));
+    if (muted !== lastMuted) {
+      lastMuted = muted;
+      audio?.setMuted?.(muted);
+    }
+  },
   debugHooks: ({ blood, statePtr }) => ({
     setShot(name) {
       const id = typeof name === 'number' ? name : (SHOT_IDS[name] || 0);
@@ -105,6 +116,7 @@ bootGame({
         room: blood.fibrin_get_room?.(statePtr) ?? 0,
         hearts: blood.fibrin_get_hearts?.(statePtr) ?? 0,
         bestScore: blood.fibrin_get_best_score?.(statePtr) ?? 0,
+        muted: Boolean(blood.fibrin_is_muted?.(statePtr)),
       };
     },
   }),

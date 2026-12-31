@@ -1,10 +1,16 @@
 namespace fibrin
 
+priv fn ffi_is_finite(x: f32) -> bool {
+    x == x && gota.math.absf(x) < 1.0e6
+}
+
 pub fn State.init(mut s: State) {
     s.settings = DEFAULT_SETTINGS
     s.best_score = 0
     s.save_dirty = false
     s.shot_mode = SHOT_NONE
+    s.active_slider = 0
+    s.casing_head = 0
     s.input = gota.input.InputState.new()
     s.sound = gota.audio.SoundQueue.new()
     s.loops = gota.audio.LoopBank.new()
@@ -89,8 +95,8 @@ pub fn State.step_frame(
 
     let w = gota.render.CmdWriter.new()
     s.render_frame(mut w, mut cmd, mut data, s.vp_w, s.vp_h)
-    w.emit_sound_queue(mut cmd, mut data, mut s.sound)
-    w.emit_loop_bank(mut cmd, mut data, s.loops)
+    let _ = w.emit_sound_queue(mut cmd, mut data, mut s.sound)
+    let _ = w.emit_loop_bank(mut cmd, mut data, s.loops)
 
     s.ptr_pressed = false
     s.ptr_released = false
@@ -150,26 +156,35 @@ pub fn input_scancode(mut s: State, mask: u32, down: u32) {
 
 @export("fibrin_input_key")
 pub fn input_key(mut s: State, code: u32, _mods: u32, down: u32, repeat: u32) {
-    if down == 0 || repeat != 0 { return }
+    if down == 0 || repeat != 0 || s.mode != MODE_PLAY { return }
     if code == 49 {
         s.player.primary_wpn = WPN_BLUNDERBUSS
+        s.sync_weapon_scourge()
     } else if code == 50 {
         s.player.primary_wpn = WPN_SIPHON
+        s.sync_weapon_scourge()
     } else if code == 51 {
         s.player.primary_wpn = WPN_TOMMY
+        s.sync_weapon_scourge()
     } else if code == 52 {
         s.player.primary_wpn = WPN_MALLET
+        s.sync_weapon_scourge()
     } else if code == 53 {
         s.player.primary_wpn = WPN_SYRINGE
+        s.sync_weapon_scourge()
     } else if code == 54 {
         s.player.primary_wpn = WPN_BUGLE
+        s.sync_weapon_scourge()
     }
 }
 
 @export("fibrin_input_pointer")
 pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel: f32) {
-    s.ptr_x = x
-    s.ptr_y = y
+    if kind < 1 || kind > 4 { return }
+    if ffi_is_finite(x) && ffi_is_finite(y) {
+        s.ptr_x = gota.math.clampf(x, -10000.0, 20000.0)
+        s.ptr_y = gota.math.clampf(y, -10000.0, 20000.0)
+    }
     if kind == 2 {
         if button == 0 {
             s.ptr_down = true
@@ -181,9 +196,10 @@ pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel
         if button == 0 {
             s.ptr_down = false
             s.ptr_released = true
+            s.active_slider = 0
         }
     } else if kind == 4 {
-        if gota.math.absf(wheel) > 0.1 {
+        if ffi_is_finite(wheel) && gota.math.absf(wheel) > 0.1 {
             s.swap_queued = true
         }
     }
@@ -211,8 +227,10 @@ pub fn set_shot(mut s: State, shot_id: u32) {
 
 @export("fibrin_load_save")
 pub fn load_save(mut s: State, music_vol: f32, sfx_vol: f32, shake: u32, grain: u32, best_score: i32) {
-    s.settings.music_vol = gota.math.clampf(music_vol, 0.0, 1.0)
-    s.settings.sfx_vol = gota.math.clampf(sfx_vol, 0.0, 1.0)
+    let mv = if music_vol == music_vol { gota.math.clampf(music_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.music_vol }
+    let sv = if sfx_vol == sfx_vol { gota.math.clampf(sfx_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.sfx_vol }
+    s.settings.music_vol = mv
+    s.settings.sfx_vol = sv
     s.settings.screen_shake = shake != 0
     s.settings.vintage_grain = grain != 0
     if best_score > s.best_score {
@@ -229,6 +247,11 @@ pub fn is_save_dirty(s: State) -> u32 {
 @export("fibrin_clear_save_dirty")
 pub fn clear_save_dirty(mut s: State) {
     s.save_dirty = false
+}
+
+@export("fibrin_is_muted")
+pub fn is_muted(s: State) -> u32 {
+    if s.sound.muted { 1 } else { 0 }
 }
 
 @export("fibrin_get_music_vol")
