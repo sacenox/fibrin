@@ -2,14 +2,68 @@ namespace fibrin
 
 priv fn make_test_state() -> State {
     let s = State {
-        floor: 0
-        hearts_half: 0
-        max_hearts_half: 0
-        scourge: 0
+        mode: MODE_TITLE
+        prev_mode: MODE_TITLE
+        victory: false
+        floor: 1
         score: 0
+        best_score: 0
+        scourge: 0
+        kills: 0
+        reflected_shots: 0
         elapsed: 0.0
-        dodge_timer: 0.0
-        pos: gota.math.ZERO
+        rng: 1
+        run_seed: 1
+        save_dirty: false
+        shot_mode: SHOT_NONE
+        clock: gota.physics.DEFAULT_FIXED_CLOCK
+        hitstop: gota.physics.EMPTY_HITSTOP_CLOCK
+        input: gota.input.EMPTY_INPUT_STATE
+        cam: gota.camera.EMPTY_CAMERA_2D
+        sound: gota.audio.EMPTY_SOUND_QUEUE
+        loops: gota.audio.EMPTY_LOOP_BANK
+        settings: DEFAULT_SETTINGS
+        ptr_x: 640.0
+        ptr_y: 360.0
+        ptr_down: false
+        ptr_pressed: false
+        ptr_released: false
+        rmb_pressed: false
+        swap_queued: false
+        vp_w: 1280.0
+        vp_h: 720.0
+        rooms: [EMPTY_ROOM_NODE; 8]
+        room_count: 0
+        current_room: 0
+        doors_locked: false
+        room_transition_cd: 0.0
+        collector_hunting: false
+        collector_warning: 0.0
+        collector_active: false
+        treasure_taken_room: -1
+        toast_timer: 0.0
+        toast_kind: 0
+        boss_intro_t: 0.0
+        muzzle_light_t: 0.0
+        muzzle_light_x: 0.0
+        muzzle_light_y: 0.0
+        blast_light_t: 0.0
+        blast_light_x: 0.0
+        blast_light_y: 0.0
+        player: EMPTY_PLAYER
+        grid: gota.physics.EMPTY_TILE_GRID_2D
+        tilemap: gota.sprite.EMPTY_TILEMAP_2D
+        spatial: gota.physics.EMPTY_SPATIAL_HASH_2D
+        decals: gota.sprite.EMPTY_DECAL_RING_2D
+        batch: gota.sprite.EMPTY_SPRITE_BATCH
+        enemies: [EMPTY_ENEMY; 24]
+        bullets: [EMPTY_BULLET; 160]
+        props: [EMPTY_PROP; 32]
+        pickups: [EMPTY_PICKUP; 32]
+        bombs: [EMPTY_BOMB; 12]
+        vfx: [EMPTY_VFX; 64]
+        casings: [EMPTY_CASING; 48]
+        shop_offers: [EMPTY_SHOP_OFFER; 4]
     }
     s.init()
     s
@@ -18,34 +72,358 @@ priv fn make_test_state() -> State {
 test "state initializes on atrium parlor with full hearts and zero scourge" {
     let s = make_test_state()
     assert s.floor == 1
-    assert s.hearts_half == 12
-    assert s.max_hearts_half == 12
+    assert s.player.hearts_half == 12
+    assert s.player.max_hearts_half == 12
     assert s.scourge == 0
+    assert s.mode == MODE_TITLE
     assert !s.is_invulnerable()
 }
 
-test "scourge stacks clamp at ten and scale score multiplier cleanly" {
+test "scourge clamps at ten scales multiplier and triggers collector hunt" {
     let s = make_test_state()
     assert gota.math.absf(scourge_multiplier(s.scourge) - 1.0) < 0.0001
     s.add_scourge(4)
     assert s.scourge == 4
     assert gota.math.absf(scourge_multiplier(s.scourge) - 1.4) < 0.0001
+    assert !s.collector_hunting
     s.add_scourge(99)
     assert s.scourge == MAX_SCOURGE
     assert gota.math.absf(scourge_multiplier(s.scourge) - 2.0) < 0.0001
+    assert s.collector_hunting
 }
 
-test "dodge roll grants 0.25s i-frames and steps sheriff position" {
+test "procedural floor 1 graph connects all eight required room types" {
     let s = make_test_state()
-    s.start_dodge()
+    assert s.room_count == 8
+    assert s.room_reachable_count() == 8
+    let has_start = false
+    let has_boss = false
+    let has_shop = false
+    let has_treasure = false
+    let has_shrine = false
+    let combat_n: u32 = 0
+    for i in 0u32..s.room_count {
+        let k = s.rooms[i.to_u64()].kind
+        if k == ROOM_KIND_START { has_start = true }
+        else if k == ROOM_KIND_BOSS { has_boss = true }
+        else if k == ROOM_KIND_SHOP { has_shop = true }
+        else if k == ROOM_KIND_TREASURE { has_treasure = true }
+        else if k == ROOM_KIND_SHRINE { has_shrine = true }
+        else if k == ROOM_KIND_COMBAT { combat_n += 1 }
+    }
+    assert has_start && has_boss && has_shop && has_treasure && has_shrine
+    assert combat_n == 3
+}
+
+test "dodge roll grants 0.25s i-frames z-hop clearance and recovery window" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    assert s.start_dodge(1.0, 0.0)
     assert s.is_invulnerable()
+    assert s.player.body.in_air
     for _ in 0u32..15u32 {
-        s.step(1.0, 0.0, SIM_DT)
+        s.step_fixed(SIM_DT)
     }
     assert s.is_invulnerable()
-    assert gota.math.absf(s.pos.x - 30.0) < 0.05
+    assert s.player.z_hop > 10.0
     for _ in 0u32..20u32 {
-        s.step(0.0, 0.0, SIM_DT)
+        s.step_fixed(SIM_DT)
     }
     assert !s.is_invulnerable()
+    assert s.player.dodge_recovery > 0.0
+    assert !s.start_dodge(1.0, 0.0)
+    assert s.player.dodge_buffer > 0.0
+}
+
+test "mid-roll weapon swap reverses dodge trajectory cleanly" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let p0 = s.player.primary_wpn
+    let p1 = s.player.secondary_wpn
+    assert s.start_dodge(1.0, 0.0)
+    assert s.player.dodge_dir_x > 0.5
+    s.swap_weapons()
+    assert s.player.primary_wpn == p1
+    assert s.player.secondary_wpn == p0
+    assert s.player.dodge_dir_x < -0.5
+}
+
+test "blunderbuss fires five spread pellets and ejects brass casing" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.primary_wpn = WPN_BLUNDERBUSS
+    s.player.aim_angle = 0.0
+    assert s.fire_weapon()
+    let bcount: u32 = 0
+    for i in 0u64..MAX_BULLETS {
+        if s.bullets[i].active && s.bullets[i].from_player { bcount += 1 }
+    }
+    assert bcount == 5
+    let ccount: u32 = 0
+    for i in 0u64..MAX_CASINGS {
+        if s.casings[i].active { ccount += 1 }
+    }
+    assert ccount == 1
+}
+
+test "siphon revolver and cork tommy fire distinct projectiles" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.primary_wpn = WPN_SIPHON
+    assert s.fire_weapon()
+    assert s.bullets[0].active
+    assert s.bullets[0].kind == BULLET_BUBBLE
+    assert s.bullets[0].bounces == 1
+    s.player.fire_cd = 0.0
+    s.player.primary_wpn = WPN_TOMMY
+    assert s.fire_weapon()
+    assert s.bullets[1].active
+    assert s.bullets[1].kind == BULLET_MARIGOLD
+}
+
+test "reflex mallet reflects enemy bullet at 2x damage and 1.8x speed with hitstop" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.primary_wpn = WPN_MALLET
+    s.player.aim_angle = 0.0
+    let bx = s.player.body.x + 36.0
+    let by = s.player.body.y
+    let idx = s.spawn_bullet(false, BULLET_CHERRY, bx, by, -200.0, 0.0, 8.0, 20.0, 2.0, 0.0, false, 0)
+    assert idx >= 0
+    assert s.fire_weapon()
+    let b = s.bullets[idx.to_u64()]
+    assert b.from_player
+    assert b.reflected
+    assert b.vx >= 500.0
+    assert b.damage >= 40.0
+    assert s.hitstop.is_frozen()
+    assert s.reflected_shots == 1
+}
+
+test "tilegrid2d blocks sheriff at solid walls and detects plasma puddle slip" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.player.body.x = TILE_SIZE * 1.3
+    s.player.body.y = TILE_SIZE * 6.5
+    s.player.body.vx = -600.0
+    let b = s.player.body
+    let res = gota.physics.move_and_slide_aabb(s.grid, mut b, 0.05, 0.0)
+    assert res.hit_x
+    assert b.x >= TILE_SIZE + b.half_w - 0.1
+    assert s.grid.tile_at_world(3.5 * TILE_SIZE, 3.5 * TILE_SIZE) == gota.physics.TILE_SLIP
+}
+
+test "spatialhash2d bullet hit kills enemy and unlocks combat room doors" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let combat_idx: u32 = 1
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_COMBAT {
+            combat_idx = i
+            break
+        }
+    }
+    s.load_room(combat_idx, -1)
+    assert s.doors_locked
+    s.clear_room_entities()
+    let eidx = s.spawn_enemy(ENEMY_GERM, 420.0, 312.0, false)
+    assert eidx >= 0
+    s.enemies[eidx.to_u64()].hp = 8.0
+    s.spawn_bullet(true, BULLET_MARIGOLD, 408.0, 312.0, 480.0, 0.0, 10.0, 15.0, 1.0, 0.0, false, 0)
+    for _ in 0u32..6u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert !s.enemies[eidx.to_u64()].active
+    assert !s.doors_locked
+    assert s.rooms[combat_idx.to_u64()].cleared
+    assert s.kills == 1
+}
+
+test "plasma crate shatters into pickup and persistent floor decal" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    let pidx = s.spawn_prop(PROP_CRATE, 450.0, 300.0)
+    assert pidx >= 0
+    s.damage_prop(pidx.to_u64(), 20.0)
+    assert !s.props[pidx.to_u64()].active
+    assert s.decals.count >= 1
+    let pcount: u32 = 0
+    for i in 0u64..MAX_PICKUPS {
+        if s.pickups[i].active { pcount += 1 }
+    }
+    assert pcount >= 1
+}
+
+test "nitro keg 0.5s fuse chain explodes neighboring keg and damages enemies" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.clear_room_entities()
+    let k1 = s.spawn_prop(PROP_KEG, 420.0, 300.0)
+    let k2 = s.spawn_prop(PROP_KEG, 475.0, 300.0)
+    let e1 = s.spawn_enemy(ENEMY_THUG, 450.0, 325.0, false)
+    let hp0 = s.enemies[e1.to_u64()].hp
+    s.damage_prop(k1.to_u64(), 5.0)
+    assert s.props[k1.to_u64()].lit
+    for _ in 0u32..110u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert !s.props[k1.to_u64()].active
+    assert !s.props[k2.to_u64()].active
+    assert !s.enemies[e1.to_u64()].active || s.enemies[e1.to_u64()].hp < hp0
+}
+
+test "treasure pedestal steal unleashes collector after 3s and collapses room on exit" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let t_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_TREASURE {
+            t_idx = i
+            break
+        }
+    }
+    s.load_room(t_idx, -1)
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 16.0
+    assert s.interact_or_bomb()
+    assert s.collector_hunting
+    assert s.collector_warning > 2.5
+    assert s.treasure_taken_room == t_idx.to_i32()
+    for _ in 0u32..380u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.collector_active
+    s.load_room(0, -1)
+    assert s.rooms[t_idx.to_u64()].collapsed
+}
+
+test "apothecary shop sells tonic and glowing scourge deal boosts damage" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let shop_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SHOP {
+            shop_idx = i
+            break
+        }
+    }
+    s.load_room(shop_idx, -1)
+    s.player.coins = 50
+    s.player.hearts_half = 6
+    s.player.body.x = s.shop_offers[0].x
+    s.player.body.y = s.shop_offers[0].y + 10.0
+    assert s.interact_or_bomb()
+    assert s.player.coins == 35
+    assert s.player.hearts_half == 10
+    assert s.shop_offers[0].sold
+
+    s.player.body.x = s.shop_offers[3].x
+    s.player.body.y = s.shop_offers[3].y + 10.0
+    assert s.interact_or_bomb()
+    assert s.shop_offers[3].sold
+    assert s.player.damage_mult >= 1.49
+    assert s.scourge == 1
+}
+
+test "greed dice shrine allows three rolls and exhausts cleanly" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let sh_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SHRINE {
+            sh_idx = i
+            break
+        }
+    }
+    s.load_room(sh_idx, -1)
+    s.player.bombs = 0
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 12.0
+    assert s.interact_or_bomb()
+    assert s.interact_or_bomb()
+    assert s.interact_or_bomb()
+    assert !s.interact_or_bomb()
+}
+
+test "don clot transitions to phase 2 at 35pct hp gets possessed and ends run on defeat" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let b_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_BOSS {
+            b_idx = i
+            break
+        }
+    }
+    s.collector_hunting = true
+    s.load_room(b_idx, -1)
+    let boss_slot: u64 = 0
+    let found = false
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_DON_CLOT {
+            boss_slot = i
+            found = true
+            break
+        }
+    }
+    assert found
+    assert s.enemies[boss_slot].possessed
+    assert s.enemies[boss_slot].phase == 0
+    let dmg_to_enrage = s.enemies[boss_slot].max_hp * 0.70
+    s.damage_enemy(boss_slot, dmg_to_enrage, 0.0, 0.0)
+    assert s.enemies[boss_slot].phase == 1
+    s.damage_enemy(boss_slot, 999.0, 0.0, 0.0)
+    assert !s.enemies[boss_slot].active
+    assert s.victory
+    assert s.mode == MODE_SUMMARY
+}
+
+test "loopbank ducks music in title and shop boosts pitch in boss and mutes instantly" {
+    let s = make_test_state()
+    s.mode = MODE_TITLE
+    s.update_music_loop()
+    let title_gain = s.loops.voices[0].gain
+    s.mode = MODE_PLAY
+    s.update_music_loop()
+    let play_gain = s.loops.voices[0].gain
+    assert play_gain > title_gain * 2.0
+
+    let b_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_BOSS {
+            b_idx = i
+            break
+        }
+    }
+    s.load_room(b_idx, -1)
+    s.update_music_loop()
+    assert gota.math.absf(s.loops.voices[0].pitch - 1.04) < 0.001
+
+    s.input.on_scancode(gota.input.KEY_M, true)
+    let cmd = [0u32; 512]
+    let data = [0.0f32; 4096]
+    s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    assert s.sound.muted
+    assert s.loops.muted
+}
+
+test "settings persistence roundtrip and all six shot presets emit clean commands" {
+    let s = make_test_state()
+    load_save(mut s, 0.45, 0.60, 0, 0, 9900)
+    assert gota.math.absf(get_music_vol(s) - 0.45) < 0.001
+    assert gota.math.absf(get_sfx_vol(s) - 0.60) < 0.001
+    assert get_shake(s) == 0
+    assert get_grain(s) == 0
+    assert get_best_score(s) == 9900
+    assert is_save_dirty(s) == 0
+
+    let cmd = [0u32; 2048]
+    let data = [0.0f32; 32768]
+    for shot in 1u32..=6u32 {
+        s.apply_shot_preset(shot)
+        let n = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+        assert n > 10
+        assert n < 2048
+    }
 }

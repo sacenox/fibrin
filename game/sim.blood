@@ -1,0 +1,1608 @@
+namespace fibrin
+
+pub fn State.add_scourge(mut s: State, amount: u32) {
+    let next = s.scourge + amount
+    s.scourge = if next > MAX_SCOURGE { MAX_SCOURGE } else { next }
+    if s.scourge >= MAX_SCOURGE && !s.collector_hunting {
+        s.collector_hunting = true
+        s.collector_warning = 2.0
+        let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.85 * s.settings.sfx_vol, 1.0, 0.0)
+    }
+}
+
+pub fn State.add_score(mut s: State, base_points: i32) {
+    let mult = scourge_multiplier(s.scourge)
+    let pts = gota.math.floorf(base_points.to_f32() * mult + 0.5).to_i32()
+    s.score += pts
+    if s.score > s.best_score {
+        s.best_score = s.score
+        s.save_dirty = true
+    }
+}
+
+pub fn State.is_invulnerable(s: State) -> bool {
+    s.player.dodge_timer > 0.0 || s.player.hurt_invuln > 0.0
+}
+
+pub fn State.push_vfx(
+    mut s: State,
+    kind: u32,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    rot: f32,
+    scale: f32,
+    max_age: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+) {
+    let slot: u64 = 0
+    let found = false
+    for i in 0u64..MAX_VFX {
+        if !s.vfx[i].active {
+            slot = i
+            found = true
+            break
+        }
+    }
+    if !found {
+        slot = (s.next_u32().to_u64()) % MAX_VFX
+    }
+    s.vfx[slot] = VfxBurst {
+        active: true
+        kind
+        x
+        y
+        vx
+        vy
+        rot
+        scale
+        age: 0.0
+        max_age
+        r
+        g
+        b
+    }
+}
+
+pub fn State.push_decal(mut s: State, uv: SpriteUv, x: f32, y: f32, w: f32, rot: f32, alpha: f32) {
+    let h = w / gota.math.maxf(uv.aspect, 0.2)
+    s.decals.push(gota.sprite.Decal2D {
+        x
+        y
+        w
+        h
+        rot
+        u0: uv.u0
+        v0: uv.v0
+        u1: uv.u1
+        v1: uv.v1
+        r: 1.0
+        g: 1.0
+        b: 1.0
+        a: alpha
+        tex_id: uv.tex
+        normal_tex_id: uv.norm
+        flags: gota.sprite.SPRITE_FLAG_NONE
+        active: true
+    })
+}
+
+pub fn State.spawn_casing(mut s: State, x: f32, y: f32, aim_angle: f32) {
+    for i in 0u64..MAX_CASINGS {
+        if !s.casings[i].active {
+            let perp = aim_angle + gota.math.PI * 0.5 + s.rand_range(-0.45, 0.45)
+            let spd = s.rand_range(65.0, 125.0)
+            s.casings[i] = ShellCasing {
+                active: true
+                x
+                y
+                vx: gota.math.cosf(perp) * spd
+                vy: gota.math.sinf(perp) * spd
+                z_hop: 12.0
+                vz: s.rand_range(115.0, 165.0)
+                rot: s.rand_range(0.0, gota.math.TAU)
+                vrot: s.rand_range(-14.0, 14.0)
+                age: 0.0
+            }
+            return
+        }
+    }
+}
+
+pub fn State.spawn_pickup(mut s: State, kind: u32, x: f32, y: f32) {
+    for i in 0u64..MAX_PICKUPS {
+        if !s.pickups[i].active {
+            let ang = s.rand_range(0.0, gota.math.TAU)
+            let spd = s.rand_range(55.0, 120.0)
+            s.pickups[i] = Pickup {
+                active: true
+                kind
+                x
+                y
+                vx: gota.math.cosf(ang) * spd
+                vy: gota.math.sinf(ang) * spd
+                z_hop: 10.0
+                vz: 140.0
+                age: 0.0
+            }
+            return
+        }
+    }
+}
+
+pub fn State.spawn_bullet(
+    mut s: State,
+    from_player: bool,
+    kind: u32,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    radius: f32,
+    damage: f32,
+    max_life: f32,
+    homing: f32,
+    splits: bool,
+    bounces: u32,
+) -> i32 {
+    for i in 0u64..MAX_BULLETS {
+        if !s.bullets[i].active {
+            s.bullets[i] = Bullet {
+                active: true
+                from_player
+                reflected: false
+                kind
+                x
+                y
+                vx
+                vy
+                radius
+                damage
+                life: 0.0
+                max_life
+                homing
+                splits
+                bounces
+                rot: gota.math.atan2f(vy, vx)
+            }
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+pub fn State.spawn_bomb(mut s: State, from_player: bool, x: f32, y: f32, vx: f32, vy: f32, fuse: f32) {
+    for i in 0u64..MAX_BOMBS {
+        if !s.bombs[i].active {
+            s.bombs[i] = BombEntity {
+                active: true
+                from_player
+                x
+                y
+                vx
+                vy
+                z_hop: 14.0
+                vz: 170.0
+                fuse
+                radius: 108.0
+            }
+            return
+        }
+    }
+}
+
+pub fn State.trauma(mut s: State, amt: f32) {
+    if s.settings.screen_shake {
+        s.cam.add_trauma(amt)
+    }
+}
+
+pub fn State.init_run(mut s: State, seed: u32) {
+    s.floor = 1
+    s.score = 0
+    s.scourge = 0
+    s.kills = 0
+    s.reflected_shots = 0
+    s.victory = false
+    s.elapsed = 0.0
+    s.clock = gota.physics.FixedClock.new()
+    s.hitstop = gota.physics.HitstopClock.with_max(0.075)
+    s.spatial = gota.physics.SpatialHash2D.new(48.0)
+    s.decals = gota.sprite.DecalRing2D.new()
+    s.batch = gota.sprite.SpriteBatch.new()
+    s.player = EMPTY_PLAYER
+    s.player.body = gota.physics.Body2D {
+        x: ROOM_PIXEL_W * 0.5
+        y: ROOM_PIXEL_H * 0.5
+        half_w: 13.0
+        half_h: 12.0
+        vx: 0.0
+        vy: 0.0
+        kb_x: 0.0
+        kb_y: 0.0
+        in_air: false
+    }
+    s.player.hearts_half = 12
+    s.player.max_hearts_half = 12
+    s.player.coins = 18
+    s.player.keys = 1
+    s.player.bombs = 2
+    s.player.primary_wpn = WPN_BLUNDERBUSS
+    s.player.secondary_wpn = WPN_MALLET
+    s.player.damage_mult = 1.0
+    s.player.fire_rate_mult = 1.0
+
+    s.muzzle_light_t = 0.0
+    s.blast_light_t = 0.0
+    s.boss_intro_t = 0.0
+
+    s.generate_floor(seed)
+    s.load_room(0, -1)
+}
+
+pub fn State.start_dodge(mut s: State, dir_x: f32, dir_y: f32) -> bool {
+    if s.player.dodge_timer > 0.0 || s.player.dodge_recovery > 0.0 {
+        s.player.dodge_buffer = DODGE_BUFFER_SEC
+        return false
+    }
+    let dx = dir_x
+    let dy = dir_y
+    let len = gota.math.sqrtf(dx * dx + dy * dy)
+    if len > 0.05 {
+        dx /= len
+        dy /= len
+    } else {
+        dx = gota.math.cosf(s.player.aim_angle)
+        dy = gota.math.sinf(s.player.aim_angle)
+    }
+    s.player.dodge_dir_x = dx
+    s.player.dodge_dir_y = dy
+    s.player.dodge_timer = DODGE_IFRAME_SEC
+    s.player.dodge_recovery = 0.0
+    s.player.dodge_buffer = 0.0
+    s.player.body.in_air = true
+    s.player.squash = 0.45
+    s.push_vfx(VFX_DUST, s.player.body.x, s.player.body.y + 8.0, -dx * 35.0, -dy * 35.0, 0.0, 1.0, 0.28, 1.0, 0.96, 0.88)
+    s.sound.push(CUE_ROLL_WHOOSH, 0.72 * s.settings.sfx_vol, 1.0, 0.0)
+    true
+}
+
+pub fn State.swap_weapons(mut s: State) {
+    if s.player.weapon_swap_cd > 0.0 { return }
+    let tmp = s.player.primary_wpn
+    s.player.primary_wpn = s.player.secondary_wpn
+    s.player.secondary_wpn = tmp
+    s.player.weapon_swap_cd = 0.14
+    s.player.squash = 0.25
+    if s.player.dodge_timer > 0.04 {
+        s.player.dodge_dir_x = -s.player.dodge_dir_x
+        s.player.dodge_dir_y = -s.player.dodge_dir_y
+        s.push_vfx(VFX_DUST, s.player.body.x, s.player.body.y + 6.0, 0.0, 0.0, 0.0, 0.85, 0.22, 1.0, 0.94, 0.82)
+    }
+}
+
+pub fn State.cycle_next_weapon(mut s: State) {
+    s.player.secondary_wpn = (s.player.secondary_wpn + 1) % 4
+    if s.player.secondary_wpn == s.player.primary_wpn {
+        s.player.secondary_wpn = (s.player.secondary_wpn + 1) % 4
+    }
+}
+
+pub fn State.damage_player(mut s: State, half_hearts: u32, kx: f32, ky: f32) -> bool {
+    if s.is_invulnerable() || s.mode != MODE_PLAY { return false }
+    if s.player.hearts_half > half_hearts {
+        s.player.hearts_half -= half_hearts
+    } else {
+        s.player.hearts_half = 0
+    }
+    s.player.hurt_invuln = 0.95
+    s.player.hit_flash = 0.22
+    s.player.squash = -0.35
+    s.player.body.apply_knockback(kx, ky)
+    s.trauma(0.55)
+    s.hitstop.trigger(0.045)
+    s.push_decal(UV_DECAL_BLOOD, s.player.body.x, s.player.body.y + 10.0, 44.0, s.rand_range(0.0, gota.math.TAU), 0.72)
+    s.sound.push(CUE_HURT_BOING, 0.88 * s.settings.sfx_vol, 1.0, 0.0)
+    if s.player.hearts_half == 0 {
+        s.victory = false
+        s.mode = MODE_SUMMARY
+        if s.score > s.best_score {
+            s.best_score = s.score
+            s.save_dirty = true
+        }
+    }
+    true
+}
+
+pub fn State.fire_weapon(mut s: State) -> bool {
+    if s.player.fire_cd > 0.0 { return false }
+    if s.player.dodge_timer > 0.06 {
+        return false
+    } else if s.player.dodge_timer > 0.0 {
+        s.player.dodge_timer = 0.0
+        s.player.body.in_air = false
+        s.player.z_hop = 0.0
+    }
+
+    let wpn = s.player.primary_wpn
+    let ang = s.player.aim_angle
+    let ca = gota.math.cosf(ang)
+    let sa = gota.math.sinf(ang)
+    let mx = s.player.body.x + ca * 26.0
+    let my = s.player.body.y - 4.0 + sa * 26.0
+    let dmg_scale = s.player.damage_mult * (if s.scourge >= 3 { 1.15 } else { 1.0 })
+    let rate = gota.math.maxf(s.player.fire_rate_mult, 0.5)
+
+    if wpn == WPN_BLUNDERBUSS {
+        let spread = 70.0 * gota.math.DEG_TO_RAD
+        for i in 0u32..5u32 {
+            let t = (i.to_f32() / 4.0) - 0.5
+            let a = ang + t * spread + s.rand_range(-0.04, 0.04)
+            let spd = s.rand_range(445.0, 515.0)
+            let bkind = if i % 2 == 0 { BULLET_MARIGOLD } else { BULLET_BUBBLE }
+            s.spawn_bullet(true, bkind, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 8.0, 9.5 * dmg_scale, 0.62, 0.0, false, 0)
+        }
+        s.player.fire_cd = 0.52 / rate
+        s.player.recoil_kick = 1.0
+        s.player.body.apply_knockback(-ca * 145.0, -sa * 145.0)
+        s.cam.push(ang + gota.math.PI, 8.0)
+        s.cam.zoom_punch(0.025)
+        s.trauma(0.24)
+        s.muzzle_light_t = 0.09
+        s.muzzle_light_x = mx
+        s.muzzle_light_y = my
+        s.push_vfx(VFX_MUZZLE, mx, my, ca * 30.0, sa * 30.0, ang, 1.15, 0.10, 1.0, 0.92, 0.55)
+        s.spawn_casing(s.player.body.x, s.player.body.y, ang)
+        s.sound.push(CUE_BLUNDERBUSS, 0.82 * s.settings.sfx_vol, s.rand_range(0.95, 1.06), 0.0)
+    } else if wpn == WPN_SIPHON {
+        let a = ang + s.rand_range(-0.03, 0.03)
+        let spd: f32 = 580.0
+        s.spawn_bullet(true, BULLET_BUBBLE, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 8.5, 15.0 * dmg_scale, 0.95, 0.0, false, 1)
+        s.player.fire_cd = 0.24 / rate
+        s.player.recoil_kick = 0.65
+        s.cam.push(ang + gota.math.PI, 4.0)
+        s.trauma(0.10)
+        s.muzzle_light_t = 0.07
+        s.muzzle_light_x = mx
+        s.muzzle_light_y = my
+        s.push_vfx(VFX_MUZZLE, mx, my, ca * 25.0, sa * 25.0, ang, 0.85, 0.08, 0.55, 0.95, 1.0)
+        s.sound.push(CUE_SIPHON, 0.76 * s.settings.sfx_vol, s.rand_range(0.96, 1.08), 0.0)
+    } else if wpn == WPN_TOMMY {
+        let a = ang + s.rand_range(-0.09, 0.09)
+        let spd: f32 = 550.0
+        s.spawn_bullet(true, BULLET_MARIGOLD, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 6.5, 7.2 * dmg_scale, 0.80, 0.0, false, 0)
+        s.player.fire_cd = 0.095 / rate
+        s.player.recoil_kick = 0.45
+        s.cam.push(ang + gota.math.PI, 2.2)
+        s.trauma(0.06)
+        s.muzzle_light_t = 0.05
+        s.muzzle_light_x = mx
+        s.muzzle_light_y = my
+        s.push_vfx(VFX_MUZZLE, mx, my, ca * 20.0, sa * 20.0, ang, 0.72, 0.06, 1.0, 0.88, 0.45)
+        s.spawn_casing(s.player.body.x, s.player.body.y, ang)
+        s.sound.push(CUE_CORK_TOMMY, 0.68 * s.settings.sfx_vol, s.rand_range(0.92, 1.10), 0.0)
+    } else {
+        s.player.fire_cd = 0.34 / rate
+        s.player.mallet_swing_t = 0.18
+        s.player.recoil_kick = 0.85
+        s.player.squash = 0.32
+        s.push_vfx(VFX_MALLET_ARC, mx + ca * 14.0, my + sa * 14.0, 0.0, 0.0, ang, 1.35, 0.16, 1.0, 0.88, 0.40)
+        s.sound.push(CUE_MALLET_SWING, 0.78 * s.settings.sfx_vol, s.rand_range(0.95, 1.08), 0.0)
+
+        let swing_cx = s.player.body.x + ca * 34.0
+        let swing_cy = s.player.body.y + sa * 34.0
+        let swing_rad: f32 = 58.0
+        let reflected_any = false
+
+        for i in 0u64..MAX_BULLETS {
+            if !s.bullets[i].active || s.bullets[i].from_player { continue }
+            let dx = s.bullets[i].x - swing_cx
+            let dy = s.bullets[i].y - swing_cy
+            if dx * dx + dy * dy <= (swing_rad + s.bullets[i].radius) * (swing_rad + s.bullets[i].radius) {
+                let spd = gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy)
+                let new_spd = gota.math.maxf(spd * 1.8, 520.0)
+                s.bullets[i].from_player = true
+                s.bullets[i].reflected = true
+                s.bullets[i].vx = ca * new_spd
+                s.bullets[i].vy = sa * new_spd
+                s.bullets[i].rot = ang
+                s.bullets[i].damage = gota.math.maxf(s.bullets[i].damage * 2.0, 26.0) * dmg_scale
+                s.bullets[i].life = 0.0
+                s.bullets[i].max_life = 1.4
+                s.bullets[i].kind = BULLET_MARIGOLD
+                s.bullets[i].homing = 0.0
+                s.bullets[i].splits = false
+                s.reflected_shots += 1
+                reflected_any = true
+                s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, ang, 1.15, 0.20, 0.45, 1.0, 0.65)
+            }
+        }
+        if reflected_any {
+            s.hitstop.trigger(0.055)
+            s.trauma(0.30)
+            s.cam.zoom_punch(0.04)
+            s.push_vfx(VFX_POP, swing_cx, swing_cy - 12.0, 0.0, -28.0, 0.0, 1.1, 0.34, 0.65, 1.0, 0.72)
+            s.add_score(75)
+            s.sound.push(CUE_MALLET_REFLECT, 0.90 * s.settings.sfx_vol, 1.0, 0.0)
+        }
+
+        for i in 0u64..MAX_ENEMIES {
+            if !s.enemies[i].active || s.enemies[i].kind == ENEMY_COLLECTOR { continue }
+            let dx = s.enemies[i].body.x - swing_cx
+            let dy = s.enemies[i].body.y - swing_cy
+            let rr = swing_rad + s.enemies[i].body.half_w
+            if dx * dx + dy * dy <= rr * rr {
+                s.damage_enemy(i, 24.0 * dmg_scale, ca * 260.0, sa * 260.0)
+            }
+        }
+        for i in 0u64..MAX_PROPS {
+            if !s.props[i].active { continue }
+            let dx = s.props[i].x - swing_cx
+            let dy = s.props[i].y - swing_cy
+            let rr = swing_rad + s.props[i].radius
+            if dx * dx + dy * dy <= rr * rr {
+                s.damage_prop(i, 20.0)
+            }
+        }
+    }
+    true
+}
+
+pub fn State.damage_prop(mut s: State, idx: u64, dmg: f32) {
+    if idx >= MAX_PROPS || !s.props[idx].active { return }
+    let p = s.props[idx]
+    if p.kind == PROP_RBC {
+        s.props[idx].bounce = 1.0
+        s.sound.push(CUE_POP_HIT, 0.45 * s.settings.sfx_vol, 1.35, 0.0)
+        return
+    }
+    if p.kind == PROP_CRATE {
+        s.props[idx].hp -= dmg
+        s.props[idx].hit_flash = 0.12
+        if s.props[idx].hp <= 0.0 {
+            let x = s.props[idx].x
+            let y = s.props[idx].y
+            s.props[idx].active = false
+            s.push_vfx(VFX_DUST, x, y, 0.0, 0.0, 0.0, 1.2, 0.30, 0.96, 0.85, 0.65)
+            s.push_decal(UV_DECAL_PLASMA, x, y + 6.0, 46.0, s.rand_range(0.0, gota.math.TAU), 0.72)
+            s.sound.push(CUE_CRATE_SMASH, 0.82 * s.settings.sfx_vol, s.rand_range(0.92, 1.08), 0.0)
+            let roll = s.next_u32() % 10
+            if roll < 5 {
+                s.spawn_pickup(PICKUP_COIN, x, y)
+                s.spawn_pickup(PICKUP_COIN, x + 8.0, y - 4.0)
+            } else if roll < 8 {
+                s.spawn_pickup(PICKUP_HEART_HALF, x, y)
+            } else if roll == 8 {
+                s.spawn_pickup(PICKUP_BOMB, x, y)
+            } else {
+                s.spawn_pickup(PICKUP_KEY, x, y)
+            }
+        }
+    } else if p.kind == PROP_KEG {
+        if !s.props[idx].lit {
+            s.props[idx].lit = true
+            s.props[idx].fuse = 0.50
+            s.props[idx].hit_flash = 0.18
+            s.push_vfx(VFX_SPARK, s.props[idx].x, s.props[idx].y - 20.0, 0.0, -40.0, 0.0, 0.9, 0.25, 1.0, 0.78, 0.30)
+        } else {
+            s.props[idx].fuse = gota.math.minf(s.props[idx].fuse, 0.06)
+        }
+    }
+}
+
+pub fn State.damage_enemy(mut s: State, idx: u64, dmg: f32, kx: f32, ky: f32) {
+    if idx >= MAX_ENEMIES || !s.enemies[idx].active { return }
+    if s.enemies[idx].kind == ENEMY_COLLECTOR { return }
+    s.enemies[idx].hp -= dmg
+    s.enemies[idx].hit_flash = 0.12
+    s.enemies[idx].squash = -0.25
+    let kb_scale: f32 = if s.enemies[idx].kind == ENEMY_DON_CLOT { 0.18 } else if s.enemies[idx].kind == ENEMY_PHONOGRAPH { 0.12 } else { 1.0 }
+    s.enemies[idx].body.apply_knockback(kx * kb_scale, ky * kb_scale)
+    s.sound.push(CUE_POP_HIT, 0.65 * s.settings.sfx_vol, s.rand_range(0.92, 1.12), 0.0)
+
+    if s.enemies[idx].kind == ENEMY_DON_CLOT && s.enemies[idx].phase == 0 && s.enemies[idx].hp <= s.enemies[idx].max_hp * 0.35 && s.enemies[idx].hp > 0.0 {
+        s.enemies[idx].phase = 1
+        s.enemies[idx].squash = 0.55
+        s.trauma(0.50)
+        s.hitstop.trigger(0.06)
+        s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.85, 0.0)
+        s.push_vfx(VFX_POP, s.enemies[idx].body.x, s.enemies[idx].body.y - 36.0, 0.0, -25.0, 0.0, 1.5, 0.45, 1.0, 0.45, 0.42)
+    }
+
+    if s.enemies[idx].hp <= 0.0 {
+        let ex = s.enemies[idx].body.x
+        let ey = s.enemies[idx].body.y
+        let kind = s.enemies[idx].kind
+        let scourged = s.enemies[idx].scourged
+        s.enemies[idx].active = false
+        s.kills += 1
+
+        let pts: i32 = if kind == ENEMY_DON_CLOT {
+            1500
+        } else if scourged {
+            240
+        } else {
+            120
+        }
+        s.add_score(pts)
+        s.hitstop.trigger(if kind == ENEMY_DON_CLOT { 0.075 } else { 0.032 })
+        s.trauma(if kind == ENEMY_DON_CLOT { 0.72 } else { 0.22 })
+        s.push_vfx(VFX_POP, ex, ey - 12.0, 0.0, -32.0, s.rand_range(-0.18, 0.18), if kind == ENEMY_DON_CLOT { 1.65 } else { 1.05 }, 0.38, 1.0, 0.95, 0.85)
+        let dec_uv = if kind == ENEMY_OCTOPUS { UV_DECAL_INK } else if kind == ENEMY_GERM { UV_DECAL_PLASMA } else { UV_DECAL_BLOOD }
+        s.push_decal(dec_uv, ex, ey + 10.0, if kind == ENEMY_DON_CLOT { 82.0 } else { 48.0 }, s.rand_range(0.0, gota.math.TAU), 0.78)
+        s.spawn_pickup(PICKUP_COIN, ex, ey)
+        if scourged || (s.next_u32() % 4 == 0) {
+            s.spawn_pickup(PICKUP_COIN, ex + 10.0, ey + 4.0)
+        }
+        if s.next_u32() % 5 == 0 {
+            s.spawn_pickup(PICKUP_HEART_HALF, ex - 8.0, ey)
+        }
+
+        if kind == ENEMY_DON_CLOT {
+            for b in 0u64..MAX_BULLETS {
+                if !s.bullets[b].from_player {
+                    s.bullets[b].active = false
+                }
+            }
+            s.rooms[s.current_room.to_u64()].cleared = true
+            s.doors_locked = false
+            s.victory = true
+            s.mode = MODE_SUMMARY
+            if s.score > s.best_score {
+                s.best_score = s.score
+                s.save_dirty = true
+            }
+        } else {
+            s.check_room_clear()
+        }
+    }
+}
+
+pub fn State.check_room_clear(mut s: State) {
+    let alive: u32 = 0
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind != ENEMY_COLLECTOR {
+            alive += 1
+        }
+    }
+    if alive == 0 && s.doors_locked {
+        s.doors_locked = false
+        s.rooms[s.current_room.to_u64()].cleared = true
+        s.add_score(200)
+        s.spawn_pickup(PICKUP_COIN, ROOM_PIXEL_W * 0.5, ROOM_PIXEL_H * 0.5)
+        let _ = s.sound.push(CUE_COIN_CHIME, 0.75 * s.settings.sfx_vol, 1.0, 0.0)
+    }
+}
+
+pub fn State.detonate_explosion(mut s: State, x: f32, y: f32, radius: f32, dmg: f32, from_player: bool) {
+    s.blast_light_t = 0.24
+    s.blast_light_x = x
+    s.blast_light_y = y
+    s.trauma(0.58)
+    s.hitstop.trigger(0.045)
+    s.push_decal(UV_DECAL_SCORCH, x, y + 6.0, radius * 1.15, s.rand_range(0.0, gota.math.TAU), 0.85)
+    s.push_vfx(VFX_POP, x, y - 10.0, 0.0, -24.0, 0.0, 1.45, 0.40, 1.0, 0.82, 0.35)
+    s.push_vfx(VFX_DUST, x, y, 0.0, 0.0, 0.0, 1.8, 0.36, 1.0, 0.90, 0.72)
+    s.sound.push(CUE_KEG_BOOM, 0.92 * s.settings.sfx_vol, s.rand_range(0.94, 1.06), 0.0)
+
+    let r2 = radius * radius
+    for i in 0u64..MAX_ENEMIES {
+        if !s.enemies[i].active || s.enemies[i].kind == ENEMY_COLLECTOR { continue }
+        let dx = s.enemies[i].body.x - x
+        let dy = s.enemies[i].body.y - y
+        let d2 = dx * dx + dy * dy
+        if d2 <= r2 {
+            let d = gota.math.maxf(gota.math.sqrtf(d2), 1.0)
+            s.damage_enemy(i, dmg, (dx / d) * 320.0, (dy / d) * 320.0)
+        }
+    }
+
+    for i in 0u64..MAX_PROPS {
+        if !s.props[i].active { continue }
+        let dx = s.props[i].x - x
+        let dy = s.props[i].y - y
+        if dx * dx + dy * dy <= r2 {
+            if s.props[i].kind == PROP_KEG {
+                s.props[i].lit = true
+                s.props[i].fuse = gota.math.minf(if s.props[i].fuse > 0.0 { s.props[i].fuse } else { 0.14 }, 0.14)
+            } else if s.props[i].kind == PROP_CRATE {
+                s.damage_prop(i, 99.0)
+            }
+        }
+    }
+
+    if !from_player {
+        let pdx = s.player.body.x - x
+        let pdy = s.player.body.y - y
+        let pd2 = pdx * pdx + pdy * pdy
+        if pd2 <= (radius * 0.78) * (radius * 0.78) {
+            let d = gota.math.maxf(gota.math.sqrtf(pd2), 1.0)
+            let _ = s.damage_player(2, (pdx / d) * 260.0, (pdy / d) * 260.0)
+        }
+    }
+}
+
+pub fn State.interact_or_bomb(mut s: State) -> bool {
+    let px = s.player.body.x
+    let py = s.player.body.y
+
+    for i in 0u64..MAX_SHOP_ITEMS {
+        if !s.shop_offers[i].active || s.shop_offers[i].sold { continue }
+        let dx = s.shop_offers[i].x - px
+        let dy = s.shop_offers[i].y - py
+        if dx * dx + dy * dy <= 64.0 * 64.0 {
+            if s.shop_offers[i].is_scourge_deal {
+                s.shop_offers[i].sold = true
+                s.player.damage_mult *= 1.5
+                s.add_scourge(1)
+                s.trauma(0.32)
+                s.push_vfx(VFX_POP, s.shop_offers[i].x, s.shop_offers[i].y - 18.0, 0.0, -25.0, 0.0, 1.1, 0.36, 0.92, 0.25, 0.45)
+                s.sound.push(CUE_SCOURGE_LAUGH, 0.85 * s.settings.sfx_vol, 1.05, 0.0)
+                return true
+            } else if s.player.coins >= s.shop_offers[i].cost {
+                s.player.coins -= s.shop_offers[i].cost
+                s.shop_offers[i].sold = true
+                let k = s.shop_offers[i].kind
+                if k == 0 {
+                    s.player.hearts_half = std.num.min(s.player.hearts_half + 4, s.player.max_hearts_half)
+                    s.sound.push(CUE_HEART_PICKUP, 0.85 * s.settings.sfx_vol, 1.0, 0.0)
+                } else if k == 1 {
+                    s.player.bombs += 2
+                    s.player.keys += 1
+                    s.player.fire_rate_mult *= 1.18
+                    s.sound.push(CUE_COIN_CHIME, 0.85 * s.settings.sfx_vol, 1.1, 0.0)
+                } else {
+                    s.player.max_hearts_half = std.num.min(s.player.max_hearts_half + 4, 16)
+                    s.player.hearts_half = s.player.max_hearts_half
+                    s.player.secondary_wpn = WPN_TOMMY
+                    s.sound.push(CUE_HEART_PICKUP, 0.90 * s.settings.sfx_vol, 1.12, 0.0)
+                }
+                s.push_vfx(VFX_SPARK, s.shop_offers[i].x, s.shop_offers[i].y - 16.0, 0.0, -20.0, 0.0, 1.1, 0.32, 1.0, 0.92, 0.45)
+                return true
+            }
+            return false
+        }
+    }
+
+    for i in 0u64..MAX_PROPS {
+        if !s.props[i].active { continue }
+        let dx = s.props[i].x - px
+        let dy = s.props[i].y - py
+        if dx * dx + dy * dy > 74.0 * 74.0 { continue }
+
+        if s.props[i].kind == PROP_PEDESTAL && !s.props[i].taken {
+            s.props[i].taken = true
+            s.player.primary_wpn = WPN_TOMMY
+            s.player.damage_mult *= 1.25
+            s.add_scourge(2)
+            s.collector_hunting = true
+            s.collector_warning = 3.0
+            s.treasure_taken_room = s.current_room.to_i32()
+            s.trauma(0.40)
+            s.push_vfx(VFX_POP, s.props[i].x, s.props[i].y - 24.0, 0.0, -25.0, 0.0, 1.25, 0.40, 1.0, 0.85, 0.35)
+            s.sound.push(CUE_SCOURGE_LAUGH, 0.88 * s.settings.sfx_vol, 1.0, 0.0)
+            return true
+        }
+
+        if s.props[i].kind == PROP_SHRINE && s.props[i].uses_left > 0 {
+            s.props[i].uses_left -= 1
+            s.props[i].bounce = 1.0
+            let roll = s.next_u32() % 3
+            if roll == 0 {
+                s.player.coins += 20
+                s.player.hearts_half = std.num.min(s.player.hearts_half + 2, s.player.max_hearts_half)
+                s.sound.push(CUE_COIN_CHIME, 0.88 * s.settings.sfx_vol, 1.05, 0.0)
+            } else if roll == 1 {
+                s.player.damage_mult *= 1.20
+                s.add_scourge(1)
+                s.sound.push(CUE_HEART_PICKUP, 0.85 * s.settings.sfx_vol, 0.95, 0.0)
+            } else {
+                s.add_scourge(2)
+                s.spawn_enemy(ENEMY_GERM, s.props[i].x + 95.0, s.props[i].y, true)
+                s.spawn_enemy(ENEMY_OCTOPUS, s.props[i].x - 95.0, s.props[i].y, true)
+                s.doors_locked = true
+                s.sound.push(CUE_SCOURGE_LAUGH, 0.85 * s.settings.sfx_vol, 1.1, 0.0)
+            }
+            s.push_vfx(VFX_SPARK, s.props[i].x, s.props[i].y - 24.0, 0.0, -25.0, 0.0, 1.15, 0.34, 1.0, 0.86, 0.42)
+            return true
+        }
+    }
+
+    if s.player.bombs > 0 {
+        s.player.bombs -= 1
+        let ca = gota.math.cosf(s.player.aim_angle)
+        let sa = gota.math.sinf(s.player.aim_angle)
+        s.spawn_bomb(true, px + ca * 18.0, py + sa * 18.0, ca * 220.0, sa * 220.0, 0.90)
+        s.sound.push(CUE_MALLET_SWING, 0.70 * s.settings.sfx_vol, 1.15, 0.0)
+        return true
+    }
+    false
+}
+
+priv fn State.step_enemies(mut s: State, dt: f32) {
+    let px = s.player.body.x
+    let py = s.player.body.y
+
+    for i in 0u64..MAX_ENEMIES {
+        if !s.enemies[i].active { continue }
+        s.enemies[i].anim_t += dt
+        if s.enemies[i].hit_flash > 0.0 {
+            s.enemies[i].hit_flash = gota.math.maxf(0.0, s.enemies[i].hit_flash - dt)
+        }
+        s.enemies[i].squash *= gota.math.expf(-10.0 * dt)
+
+        let ex = s.enemies[i].body.x
+        let ey = s.enemies[i].body.y
+        let dx = px - ex
+        let dy = py - ey
+        let dist = gota.math.maxf(gota.math.sqrtf(dx * dx + dy * dy), 1.0)
+        let ndx = dx / dist
+        let ndy = dy / dist
+        s.enemies[i].facing = if dx >= 0.0 { 1.0 } else { -1.0 }
+
+        let kind = s.enemies[i].kind
+        let spd_boost: f32 = if s.enemies[i].possessed { 1.25 } else if s.enemies[i].scourged { 1.12 } else { 1.0 }
+        let dmg_sc: f32 = if s.enemies[i].scourged { 2.0 } else { 1.0 }
+        let b_kind = if s.enemies[i].scourged || s.enemies[i].possessed { BULLET_SCOURGE } else { BULLET_CHERRY }
+
+        if kind == ENEMY_GERM {
+            let target_vx: f32 = 0.0
+            let target_vy: f32 = 0.0
+            if dist > 230.0 {
+                target_vx = ndx * 115.0 * spd_boost
+                target_vy = ndy * 115.0 * spd_boost
+            } else if dist < 130.0 {
+                target_vx = -ndx * 95.0 * spd_boost
+                target_vy = -ndy * 95.0 * spd_boost
+            } else {
+                let side = if (i % 2) == 0 { 1.0 } else { -1.0 }
+                target_vx = -ndy * 95.0 * side * spd_boost
+                target_vy = ndx * 95.0 * side * spd_boost
+            }
+            let a = 1.0 - gota.math.expf(-8.0 * dt)
+            s.enemies[i].body.vx = gota.math.lerpf(s.enemies[i].body.vx, target_vx, a)
+            s.enemies[i].body.vy = gota.math.lerpf(s.enemies[i].body.vy, target_vy, a)
+            let b = s.enemies[i].body
+            gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 10.0)
+            s.enemies[i].body = b
+
+            if s.enemies[i].burst_left > 0 {
+                s.enemies[i].burst_cd -= dt
+                if s.enemies[i].burst_cd <= 0.0 {
+                    let ang = gota.math.atan2f(dy, dx) + s.rand_range(-0.08, 0.08)
+                    let bspd = 265.0 * spd_boost
+                    s.spawn_bullet(false, b_kind, ex + ndx * 18.0, ey + ndy * 18.0, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 7.0, dmg_sc, 2.2, 0.0, false, 0)
+                    s.enemies[i].burst_left -= 1
+                    s.enemies[i].burst_cd = 0.14
+                    s.enemies[i].squash = -0.22
+                }
+            } else if s.enemies[i].telegraph > 0.0 {
+                s.enemies[i].telegraph -= dt
+                s.enemies[i].squash = 0.34
+                if s.enemies[i].telegraph <= 0.0 {
+                    s.enemies[i].burst_left = 3
+                    s.enemies[i].burst_cd = 0.0
+                    s.enemies[i].fire_cd = 1.75 / spd_boost
+                }
+            } else {
+                s.enemies[i].fire_cd -= dt
+                if s.enemies[i].fire_cd <= 0.0 {
+                    s.enemies[i].telegraph = 0.32
+                }
+            }
+        } else if kind == ENEMY_OCTOPUS {
+            let drift_vx = ndx * 68.0 * spd_boost + gota.math.cosf(s.enemies[i].anim_t * 2.2) * 42.0
+            let drift_vy = ndy * 68.0 * spd_boost + gota.math.sinf(s.enemies[i].anim_t * 2.2) * 42.0
+            let a = 1.0 - gota.math.expf(-6.0 * dt)
+            s.enemies[i].body.vx = gota.math.lerpf(s.enemies[i].body.vx, drift_vx, a)
+            s.enemies[i].body.vy = gota.math.lerpf(s.enemies[i].body.vy, drift_vy, a)
+            let b = s.enemies[i].body
+            gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 9.0)
+            s.enemies[i].body = b
+
+            if s.enemies[i].telegraph > 0.0 {
+                s.enemies[i].telegraph -= dt
+                s.enemies[i].squash = 0.40
+                if s.enemies[i].telegraph <= 0.0 {
+                    let base = s.enemies[i].spin_angle
+                    let count: u32 = 6
+                    for k in 0u32..count {
+                        let ang = base + k.to_f32() * (gota.math.TAU / count.to_f32())
+                        let bspd = 195.0 * spd_boost
+                        let ok = if s.enemies[i].scourged { BULLET_SCOURGE } else { BULLET_BUBBLE }
+                        s.spawn_bullet(false, ok, ex, ey, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 8.0, dmg_sc, 2.8, 0.0, false, 0)
+                    }
+                    s.enemies[i].spin_angle += 0.42
+                    s.enemies[i].squash = -0.30
+                    s.enemies[i].fire_cd = 1.65 / spd_boost
+                }
+            } else {
+                s.enemies[i].fire_cd -= dt
+                if s.enemies[i].fire_cd <= 0.0 {
+                    s.enemies[i].telegraph = 0.36
+                }
+            }
+        } else if kind == ENEMY_THUG {
+            let spd = 128.0 * spd_boost
+            let a = 1.0 - gota.math.expf(-7.0 * dt)
+            s.enemies[i].body.vx = gota.math.lerpf(s.enemies[i].body.vx, ndx * spd, a)
+            s.enemies[i].body.vy = gota.math.lerpf(s.enemies[i].body.vy, ndy * spd, a)
+            let b = s.enemies[i].body
+            gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 7.0)
+            s.enemies[i].body = b
+
+            if s.enemies[i].telegraph > 0.0 {
+                s.enemies[i].telegraph -= dt
+                s.enemies[i].squash = 0.38
+                if s.enemies[i].telegraph <= 0.0 {
+                    s.spawn_bomb(false, ex + ndx * 16.0, ey + ndy * 16.0, ndx * 235.0, ndy * 235.0, 0.85)
+                    s.enemies[i].squash = -0.25
+                    s.enemies[i].fire_cd = 2.3 / spd_boost
+                }
+            } else {
+                s.enemies[i].fire_cd -= dt
+                if s.enemies[i].fire_cd <= 0.0 && dist < 340.0 {
+                    s.enemies[i].telegraph = 0.38
+                }
+            }
+        } else if kind == ENEMY_PHONOGRAPH {
+            s.enemies[i].body.vx = 0.0
+            s.enemies[i].body.vy = 0.0
+            let b = s.enemies[i].body
+            gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 12.0)
+            s.enemies[i].body = b
+
+            if s.enemies[i].telegraph > 0.0 {
+                s.enemies[i].telegraph -= dt
+                s.enemies[i].squash = 0.35
+                if s.enemies[i].telegraph <= 0.0 {
+                    let base = s.enemies[i].spin_angle
+                    for k in 0u32..8u32 {
+                        let ang = base + k.to_f32() * (gota.math.TAU / 8.0)
+                        let bspd = 210.0 * spd_boost
+                        s.spawn_bullet(false, b_kind, ex, ey - 6.0, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 7.5, dmg_sc, 2.7, 0.0, false, 0)
+                    }
+                    s.enemies[i].spin_angle += gota.math.PI / 8.0
+                    s.enemies[i].squash = -0.28
+                    s.enemies[i].fire_cd = 1.45 / spd_boost
+                }
+            } else {
+                s.enemies[i].fire_cd -= dt
+                if s.enemies[i].fire_cd <= 0.0 {
+                    s.enemies[i].telegraph = 0.34
+                }
+            }
+        } else if kind == ENEMY_DON_CLOT {
+            let enr = s.enemies[i].phase >= 1
+            let boss_spd = (if enr { 135.0 } else { 95.0 }) * spd_boost
+            if s.enemies[i].z_hop > 0.0 || s.enemies[i].vz > 0.0 {
+                s.enemies[i].z_hop += s.enemies[i].vz * dt
+                s.enemies[i].vz -= 740.0 * dt
+                let b = s.enemies[i].body
+                b.in_air = true
+                gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 4.0)
+                s.enemies[i].body = b
+                if s.enemies[i].z_hop <= 0.0 {
+                    s.enemies[i].z_hop = 0.0
+                    s.enemies[i].vz = 0.0
+                    s.enemies[i].body.in_air = false
+                    s.enemies[i].body.vx = 0.0
+                    s.enemies[i].body.vy = 0.0
+                    s.enemies[i].squash = -0.45
+                    s.trauma(0.55)
+                    s.sound.push(CUE_BOSS_SLAM, 0.92 * s.settings.sfx_vol, 1.0, 0.0)
+                    s.push_vfx(VFX_DUST, s.enemies[i].body.x, s.enemies[i].body.y + 18.0, 0.0, 0.0, 0.0, 2.0, 0.38, 1.0, 0.90, 0.78)
+                    let ring_n: u32 = if enr { 14 } else { 10 }
+                    for k in 0u32..ring_n {
+                        let a1 = k.to_f32() * (gota.math.TAU / ring_n.to_f32())
+                        let a2 = a1 + (gota.math.PI / ring_n.to_f32())
+                        s.spawn_bullet(false, b_kind, s.enemies[i].body.x, s.enemies[i].body.y, gota.math.cosf(a1) * 235.0, gota.math.sinf(a1) * 235.0, 8.5, dmg_sc, 3.0, 0.0, false, 0)
+                        s.spawn_bullet(false, BULLET_BUBBLE, s.enemies[i].body.x, s.enemies[i].body.y, gota.math.cosf(a2) * 165.0, gota.math.sinf(a2) * 165.0, 7.5, dmg_sc, 3.2, 0.0, false, 0)
+                    }
+                }
+            } else {
+                let a = 1.0 - gota.math.expf(-5.0 * dt)
+                s.enemies[i].body.vx = gota.math.lerpf(s.enemies[i].body.vx, ndx * boss_spd, a)
+                s.enemies[i].body.vy = gota.math.lerpf(s.enemies[i].body.vy, ndy * boss_spd, a)
+                let b = s.enemies[i].body
+                gota.physics.move_and_slide_aabb(s.grid, mut b, dt, 6.0)
+                s.enemies[i].body = b
+
+                if s.enemies[i].telegraph > 0.0 {
+                    s.enemies[i].telegraph -= dt
+                    s.enemies[i].squash = 0.42
+                    if s.enemies[i].telegraph <= 0.0 {
+                        let pat = s.enemies[i].burst_left % 3
+                        s.enemies[i].burst_left += 1
+                        if pat == 0 {
+                            let base_ang = gota.math.atan2f(dy, dx)
+                            for k in 0u32..3u32 {
+                                let off = (k.to_f32() - 1.0) * 0.45
+                                let a0 = base_ang + off
+                                s.spawn_bullet(false, BULLET_SCOURGE, ex, ey - 10.0, gota.math.cosf(a0) * 185.0, gota.math.sinf(a0) * 185.0, 10.0, dmg_sc, 1.35, 1.9, true, 0)
+                            }
+                            s.enemies[i].fire_cd = if enr { 1.35 } else { 1.85 }
+                        } else if pat == 1 {
+                            s.enemies[i].vz = 340.0
+                            s.enemies[i].z_hop = 2.0
+                            s.enemies[i].body.vx = ndx * 260.0
+                            s.enemies[i].body.vy = ndy * 260.0
+                            s.enemies[i].fire_cd = if enr { 1.55 } else { 2.05 }
+                        } else {
+                            let spokes: u32 = if enr { 12 } else { 8 }
+                            let base = s.enemies[i].spin_angle
+                            for k in 0u32..spokes {
+                                let a0 = base + k.to_f32() * (gota.math.TAU / spokes.to_f32())
+                                let bspd = if enr { 245.0 } else { 205.0 }
+                                s.spawn_bullet(false, b_kind, ex, ey, gota.math.cosf(a0) * bspd, gota.math.sinf(a0) * bspd, 8.0, dmg_sc, 3.0, 0.0, false, 0)
+                            }
+                            s.enemies[i].spin_angle += 0.35
+                            s.enemies[i].fire_cd = if enr { 0.85 } else { 1.55 }
+                        }
+                    }
+                } else {
+                    s.enemies[i].fire_cd -= dt
+                    if s.enemies[i].fire_cd <= 0.0 {
+                        s.enemies[i].telegraph = if enr { 0.30 } else { 0.44 }
+                    }
+                }
+            }
+        } else if kind == ENEMY_COLLECTOR {
+            let hover_spd: f32 = 165.0
+            let a = 1.0 - gota.math.expf(-4.5 * dt)
+            s.enemies[i].body.vx = gota.math.lerpf(s.enemies[i].body.vx, ndx * hover_spd, a)
+            s.enemies[i].body.vy = gota.math.lerpf(s.enemies[i].body.vy, ndy * hover_spd, a)
+            s.enemies[i].body.x += s.enemies[i].body.vx * dt
+            s.enemies[i].body.y += s.enemies[i].body.vy * dt
+            s.enemies[i].z_hop = 12.0 + gota.math.sinf(s.enemies[i].anim_t * 4.5) * 6.0
+
+            s.enemies[i].fire_cd -= dt
+            if s.enemies[i].fire_cd <= 0.0 {
+                let ang = gota.math.atan2f(dy, dx)
+                for k in 0u32..3u32 {
+                    let a0 = ang + (k.to_f32() - 1.0) * 0.28
+                    s.spawn_bullet(false, BULLET_SCOURGE, ex, ey, gota.math.cosf(a0) * 240.0, gota.math.sinf(a0) * 240.0, 8.5, 2.0, 2.6, 0.8, false, 0)
+                }
+                s.enemies[i].fire_cd = 1.55
+            }
+        }
+
+        if !s.is_invulnerable() && s.enemies[i].z_hop < 18.0 {
+            let cdx = s.player.body.x - s.enemies[i].body.x
+            let cdy = s.player.body.y - s.enemies[i].body.y
+            let crr = s.player.body.half_w + s.enemies[i].body.half_w - 2.0
+            if cdx * cdx + cdy * cdy <= crr * crr {
+                let d = gota.math.maxf(gota.math.sqrtf(cdx * cdx + cdy * cdy), 1.0)
+                let contact_dmg: u32 = if s.enemies[i].scourged || kind == ENEMY_COLLECTOR { 2 } else { 1 }
+                let _ = s.damage_player(contact_dmg, (cdx / d) * 240.0, (cdy / d) * 240.0)
+            }
+        }
+    }
+}
+
+pub fn State.step_fixed(mut s: State, dt: f32) {
+    s.elapsed += dt
+    s.sound.advance(dt)
+    if s.toast_timer > 0.0 {
+        s.toast_timer = gota.math.maxf(0.0, s.toast_timer - dt)
+    }
+    if s.boss_intro_t > 0.0 {
+        s.boss_intro_t = gota.math.maxf(0.0, s.boss_intro_t - dt)
+    }
+    if s.muzzle_light_t > 0.0 {
+        s.muzzle_light_t = gota.math.maxf(0.0, s.muzzle_light_t - dt)
+    }
+    if s.blast_light_t > 0.0 {
+        s.blast_light_t = gota.math.maxf(0.0, s.blast_light_t - dt)
+    }
+
+    if s.mode != MODE_PLAY {
+        return
+    }
+
+    let eff_dt = s.hitstop.step(dt)
+    if eff_dt <= 0.0 {
+        s.cam.step(
+            s.player.body.x,
+            s.player.body.y,
+            s.player.aim_x,
+            s.player.aim_y,
+            s.vp_w,
+            s.vp_h,
+            cam2d_config(),
+            dt,
+        )
+        return
+    }
+
+    if s.room_transition_cd > 0.0 {
+        s.room_transition_cd = gota.math.maxf(0.0, s.room_transition_cd - eff_dt)
+    }
+    if s.player.fire_cd > 0.0 {
+        s.player.fire_cd = gota.math.maxf(0.0, s.player.fire_cd - eff_dt)
+    }
+    if s.player.weapon_swap_cd > 0.0 {
+        s.player.weapon_swap_cd = gota.math.maxf(0.0, s.player.weapon_swap_cd - eff_dt)
+    }
+    if s.player.mallet_swing_t > 0.0 {
+        s.player.mallet_swing_t = gota.math.maxf(0.0, s.player.mallet_swing_t - eff_dt)
+    }
+    if s.player.hurt_invuln > 0.0 {
+        s.player.hurt_invuln = gota.math.maxf(0.0, s.player.hurt_invuln - eff_dt)
+    }
+    if s.player.hit_flash > 0.0 {
+        s.player.hit_flash = gota.math.maxf(0.0, s.player.hit_flash - eff_dt)
+    }
+    if s.player.dodge_buffer > 0.0 {
+        s.player.dodge_buffer = gota.math.maxf(0.0, s.player.dodge_buffer - eff_dt)
+    }
+    s.player.recoil_kick *= gota.math.expf(-16.0 * eff_dt)
+    s.player.squash *= gota.math.expf(-11.0 * eff_dt)
+
+    if s.collector_hunting && !s.collector_active && s.rooms[s.current_room.to_u64()].kind != ROOM_KIND_SHOP && s.rooms[s.current_room.to_u64()].kind != ROOM_KIND_BOSS {
+        if s.collector_warning > 0.0 {
+            s.collector_warning -= eff_dt
+            if s.collector_warning <= 0.0 {
+                s.spawn_enemy(ENEMY_COLLECTOR, ROOM_PIXEL_W * 0.5, 96.0, true)
+                s.collector_active = true
+                s.trauma(0.42)
+                let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.95, 0.0)
+            }
+        }
+    }
+
+    let (mx_in, my_up) = s.input.move_axes()
+    let my_in = -my_up
+
+    if s.swap_queued {
+        s.swap_queued = false
+        s.swap_weapons()
+    }
+    if s.rmb_pressed || s.input.jump_queued {
+        s.rmb_pressed = false
+        s.input.jump_queued = false
+        let _ = s.start_dodge(mx_in, my_in)
+    } else if s.player.dodge_buffer > 0.0 && s.player.dodge_timer <= 0.0 && s.player.dodge_recovery <= 0.0 {
+        let _ = s.start_dodge(mx_in, my_in)
+    }
+
+    if s.input.consume_use() {
+        let _ = s.interact_or_bomb()
+    }
+
+    if s.player.dodge_timer > 0.0 {
+        s.player.dodge_timer -= eff_dt
+        let frac = 1.0 - gota.math.clampf(s.player.dodge_timer / DODGE_IFRAME_SEC, 0.0, 1.0)
+        s.player.z_hop = gota.math.sinf(frac * gota.math.PI) * 26.0
+        s.player.body.vx = s.player.dodge_dir_x * DODGE_SPEED
+        s.player.body.vy = s.player.dodge_dir_y * DODGE_SPEED
+        s.player.body.in_air = true
+        if s.player.dodge_timer <= 0.0 {
+            s.player.dodge_timer = 0.0
+            s.player.dodge_recovery = DODGE_RECOVERY_SEC
+            s.player.z_hop = 0.0
+            s.player.body.in_air = false
+            s.player.squash = -0.25
+        }
+    } else {
+        if s.player.dodge_recovery > 0.0 {
+            s.player.dodge_recovery = gota.math.maxf(0.0, s.player.dodge_recovery - eff_dt)
+        }
+        let under = s.grid.tile_at_world(s.player.body.x, s.player.body.y)
+        let damp = if under == gota.physics.TILE_SLIP { 4.2 } else { 15.5 }
+        let alpha = 1.0 - gota.math.expf(-damp * eff_dt)
+        let target_vx = mx_in * SHERIFF_SPEED
+        let target_vy = my_in * SHERIFF_SPEED
+        s.player.body.vx = gota.math.lerpf(s.player.body.vx, target_vx, alpha)
+        s.player.body.vy = gota.math.lerpf(s.player.body.vy, target_vy, alpha)
+        s.player.body.in_air = false
+        s.player.z_hop = 0.0
+        let spd = gota.math.sqrtf(s.player.body.vx * s.player.body.vx + s.player.body.vy * s.player.body.vy)
+        if spd > 22.0 {
+            s.player.run_anim += eff_dt * (spd / 28.0)
+        } else {
+            s.player.run_anim = 0.0
+        }
+    }
+
+    let pbody = s.player.body
+    let mres = gota.physics.move_and_slide_aabb(s.grid, mut pbody, eff_dt, 11.0)
+    s.player.body = pbody
+    if mres.over_chasm && !s.player.body.in_air {
+        let _ = s.damage_player(1, -s.player.body.vx * 0.5, -s.player.body.vy * 0.5)
+    }
+
+    for i in 0u64..MAX_PROPS {
+        if !s.props[i].active { continue }
+        if s.props[i].bounce > 0.0 {
+            s.props[i].bounce = gota.math.maxf(0.0, s.props[i].bounce - eff_dt * 3.8)
+        }
+        if s.props[i].hit_flash > 0.0 {
+            s.props[i].hit_flash = gota.math.maxf(0.0, s.props[i].hit_flash - eff_dt)
+        }
+        if s.props[i].kind == PROP_KEG && s.props[i].lit {
+            s.props[i].fuse -= eff_dt
+            if s.props[i].fuse <= 0.0 {
+                let kx = s.props[i].x
+                let ky = s.props[i].y
+                s.props[i].active = false
+                s.detonate_explosion(kx, ky, 112.0, 58.0, false)
+                continue
+            }
+        }
+        if s.props[i].kind == PROP_RBC || s.props[i].kind == PROP_CRATE || s.props[i].kind == PROP_KEG {
+            let dx = s.player.body.x - s.props[i].x
+            let dy = s.player.body.y - s.props[i].y
+            let min_d = s.player.body.half_w + s.props[i].radius * 0.78
+            let d2 = dx * dx + dy * dy
+            if d2 < min_d * min_d && d2 > 0.001 && !s.player.body.in_air {
+                let d = gota.math.sqrtf(d2)
+                let push = min_d - d
+                let nx = dx / d
+                let ny = dy / d
+                s.player.body.x += nx * push
+                s.player.body.y += ny * push
+                if s.props[i].kind == PROP_RBC {
+                    s.player.body.apply_knockback(nx * 195.0, ny * 195.0)
+                    s.props[i].bounce = 1.0
+                    let _ = s.sound.push(CUE_POP_HIT, 0.50 * s.settings.sfx_vol, 1.45, 0.0)
+                }
+            }
+        }
+    }
+
+    let (aim_wx, aim_wy) = s.cam.screen_to_world(s.ptr_x, s.ptr_y, s.vp_w, s.vp_h)
+    s.player.aim_x = aim_wx
+    s.player.aim_y = aim_wy
+    s.player.aim_angle = gota.math.atan2f(aim_wy - s.player.body.y, aim_wx - s.player.body.x)
+    s.player.facing = if aim_wx >= s.player.body.x { 1.0 } else { -1.0 }
+
+    if s.ptr_down {
+        let _ = s.fire_weapon()
+    }
+
+    if !s.doors_locked && s.room_transition_cd <= 0.0 {
+        let cur = s.rooms[s.current_room.to_u64()]
+        for d in 0u32..4u32 {
+            let nb = cur.doors[d.to_u64()]
+            if nb < 0 { continue }
+            if s.rooms[nb.to_u64()].collapsed { continue }
+            let (dx_w, dy_w) = door_world_pos(d)
+            let ddx = s.player.body.x - dx_w
+            let ddy = s.player.body.y - dy_w
+            if ddx * ddx + ddy * ddy <= 48.0 * 48.0 {
+                let enter_from = ((d + 2) % 4).to_i32()
+                s.load_room(nb.to_u32(), enter_from)
+                return
+            }
+        }
+    }
+
+    s.step_enemies(eff_dt)
+
+    s.spatial.clear()
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind != ENEMY_COLLECTOR {
+            s.spatial.insert(i.to_u32(), s.enemies[i].body.x, s.enemies[i].body.y, s.enemies[i].body.half_w + 4.0)
+        }
+    }
+
+    let hits = [0u32; 8]
+    for i in 0u64..MAX_BULLETS {
+        if !s.bullets[i].active { continue }
+        s.bullets[i].life += eff_dt
+        if s.bullets[i].life >= s.bullets[i].max_life {
+            if s.bullets[i].splits {
+                let bx = s.bullets[i].x
+                let by = s.bullets[i].y
+                for k in 0u32..8u32 {
+                    let a = k.to_f32() * (gota.math.TAU / 8.0) + 0.2
+                    s.spawn_bullet(false, BULLET_CHERRY, bx, by, gota.math.cosf(a) * 195.0, gota.math.sinf(a) * 195.0, 7.0, 1.0, 2.2, 0.0, false, 0)
+                }
+            }
+            s.bullets[i].active = false
+            continue
+        }
+
+        if !s.bullets[i].from_player && s.bullets[i].homing > 0.0 {
+            let tx = s.player.body.x - s.bullets[i].x
+            let ty = s.player.body.y - s.bullets[i].y
+            let td = gota.math.maxf(gota.math.sqrtf(tx * tx + ty * ty), 1.0)
+            let spd = gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy)
+            let turn = gota.math.clampf(s.bullets[i].homing * eff_dt, 0.0, 1.0)
+            let nvx = gota.math.lerpf(s.bullets[i].vx, (tx / td) * spd, turn)
+            let nvy = gota.math.lerpf(s.bullets[i].vy, (ty / td) * spd, turn)
+            s.bullets[i].vx = nvx
+            s.bullets[i].vy = nvy
+            s.bullets[i].rot = gota.math.atan2f(nvy, nvx)
+        }
+
+        let dx = s.bullets[i].vx * eff_dt
+        let dy = s.bullets[i].vy * eff_dt
+        let sw = gota.physics.sweep_circle_vs_grid(s.grid, s.bullets[i].x, s.bullets[i].y, dx, dy, s.bullets[i].radius * 0.65, false)
+        if sw.hit {
+            if s.bullets[i].bounces > 0 {
+                s.bullets[i].bounces -= 1
+                s.bullets[i].x = sw.x + sw.normal_x * 2.0
+                s.bullets[i].y = sw.y + sw.normal_y * 2.0
+                let dot = s.bullets[i].vx * sw.normal_x + s.bullets[i].vy * sw.normal_y
+                s.bullets[i].vx -= 2.0 * dot * sw.normal_x
+                s.bullets[i].vy -= 2.0 * dot * sw.normal_y
+                s.bullets[i].rot = gota.math.atan2f(s.bullets[i].vy, s.bullets[i].vx)
+            } else {
+                s.push_vfx(VFX_SPARK, sw.x, sw.y, 0.0, 0.0, s.bullets[i].rot, 0.65, 0.14, 1.0, 0.90, 0.55)
+                s.bullets[i].active = false
+                continue
+            }
+        } else {
+            s.bullets[i].x += dx
+            s.bullets[i].y += dy
+        }
+
+        let hit_prop = false
+        for p in 0u64..MAX_PROPS {
+            if !s.props[p].active { continue }
+            if s.props[p].kind != PROP_RBC && s.props[p].kind != PROP_CRATE && s.props[p].kind != PROP_KEG { continue }
+            let pdx = s.bullets[i].x - s.props[p].x
+            let pdy = s.bullets[i].y - s.props[p].y
+            let pr = s.bullets[i].radius + s.props[p].radius * 0.80
+            if pdx * pdx + pdy * pdy <= pr * pr {
+                s.damage_prop(p, s.bullets[i].damage)
+                s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, 0.0, 0.72, 0.14, 1.0, 0.92, 0.60)
+                s.bullets[i].active = false
+                hit_prop = true
+                break
+            }
+        }
+        if hit_prop { continue }
+
+        if s.bullets[i].from_player {
+            let n_hits = s.spatial.query_circle(s.bullets[i].x, s.bullets[i].y, s.bullets[i].radius, mut hits)
+            if n_hits > 0 {
+                let eidx = hits[0].to_u64()
+                let spd = gota.math.maxf(gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy), 1.0)
+                let kb = if s.bullets[i].reflected { 260.0 } else { 130.0 }
+                s.damage_enemy(eidx, s.bullets[i].damage, (s.bullets[i].vx / spd) * kb, (s.bullets[i].vy / spd) * kb)
+                s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, s.bullets[i].rot, 0.85, 0.15, 1.0, 0.92, 0.50)
+                s.bullets[i].active = false
+            }
+        } else if !s.is_invulnerable() {
+            let pdx = s.bullets[i].x - s.player.body.x
+            let pdy = s.bullets[i].y - s.player.body.y
+            let pr = s.bullets[i].radius + 10.0
+            if pdx * pdx + pdy * pdy <= pr * pr {
+                let dmg_h: u32 = if s.bullets[i].damage >= 1.5 { 2 } else { 1 }
+                let spd = gota.math.maxf(gota.math.sqrtf(s.bullets[i].vx * s.bullets[i].vx + s.bullets[i].vy * s.bullets[i].vy), 1.0)
+                s.damage_player(dmg_h, (s.bullets[i].vx / spd) * 190.0, (s.bullets[i].vy / spd) * 190.0)
+                s.bullets[i].active = false
+            }
+        }
+    }
+
+    for i in 0u64..MAX_BOMBS {
+        if !s.bombs[i].active { continue }
+        s.bombs[i].fuse -= eff_dt
+        s.bombs[i].z_hop += s.bombs[i].vz * eff_dt
+        s.bombs[i].vz -= 620.0 * eff_dt
+        if s.bombs[i].z_hop <= 0.0 {
+            s.bombs[i].z_hop = 0.0
+            s.bombs[i].vz = -s.bombs[i].vz * 0.48
+            s.bombs[i].vx *= 0.72
+            s.bombs[i].vy *= 0.72
+        }
+        let nx = s.bombs[i].x + s.bombs[i].vx * eff_dt
+        let ny = s.bombs[i].y + s.bombs[i].vy * eff_dt
+        if s.grid.tile_at_world(nx, s.bombs[i].y) != gota.physics.TILE_SOLID {
+            s.bombs[i].x = nx
+        } else {
+            s.bombs[i].vx = -s.bombs[i].vx * 0.6
+        }
+        if s.grid.tile_at_world(s.bombs[i].x, ny) != gota.physics.TILE_SOLID {
+            s.bombs[i].y = ny
+        } else {
+            s.bombs[i].vy = -s.bombs[i].vy * 0.6
+        }
+        if s.bombs[i].fuse <= 0.0 {
+            let bx = s.bombs[i].x
+            let by = s.bombs[i].y
+            let fp = s.bombs[i].from_player
+            let rad = s.bombs[i].radius
+            s.bombs[i].active = false
+            s.detonate_explosion(bx, by, rad, if fp { 65.0 } else { 42.0 }, fp)
+        }
+    }
+
+    for i in 0u64..MAX_PICKUPS {
+        if !s.pickups[i].active { continue }
+        s.pickups[i].age += eff_dt
+        if s.pickups[i].z_hop > 0.0 || s.pickups[i].vz > 0.0 {
+            s.pickups[i].z_hop += s.pickups[i].vz * eff_dt
+            s.pickups[i].vz -= 540.0 * eff_dt
+            if s.pickups[i].z_hop <= 0.0 {
+                s.pickups[i].z_hop = 0.0
+                s.pickups[i].vz = 0.0
+                s.pickups[i].vx *= 0.35
+                s.pickups[i].vy *= 0.35
+            }
+        }
+        s.pickups[i].vx *= gota.math.expf(-7.0 * eff_dt)
+        s.pickups[i].vy *= gota.math.expf(-7.0 * eff_dt)
+        let nx = s.pickups[i].x + s.pickups[i].vx * eff_dt
+        let ny = s.pickups[i].y + s.pickups[i].vy * eff_dt
+        if s.grid.tile_at_world(nx, ny) != gota.physics.TILE_SOLID {
+            s.pickups[i].x = nx
+            s.pickups[i].y = ny
+        }
+
+        let dx = s.player.body.x - s.pickups[i].x
+        let dy = s.player.body.y - s.pickups[i].y
+        let d2 = dx * dx + dy * dy
+        if d2 < 96.0 * 96.0 && s.pickups[i].age > 0.15 {
+            let d = gota.math.maxf(gota.math.sqrtf(d2), 1.0)
+            s.pickups[i].x += (dx / d) * 210.0 * eff_dt
+            s.pickups[i].y += (dy / d) * 210.0 * eff_dt
+        }
+        if d2 < 24.0 * 24.0 {
+            let k = s.pickups[i].kind
+            s.pickups[i].active = false
+            if k == PICKUP_COIN {
+                s.player.coins += 5
+                s.add_score(35)
+                s.sound.push(CUE_COIN_CHIME, 0.72 * s.settings.sfx_vol, s.rand_range(0.95, 1.12), 0.0)
+            } else if k == PICKUP_HEART_FULL {
+                s.player.hearts_half = std.num.min(s.player.hearts_half + 2, s.player.max_hearts_half)
+                s.sound.push(CUE_HEART_PICKUP, 0.78 * s.settings.sfx_vol, 1.0, 0.0)
+            } else if k == PICKUP_HEART_HALF {
+                s.player.hearts_half = std.num.min(s.player.hearts_half + 1, s.player.max_hearts_half)
+                s.sound.push(CUE_HEART_PICKUP, 0.72 * s.settings.sfx_vol, 1.12, 0.0)
+            } else if k == PICKUP_KEY {
+                s.player.keys += 1
+                s.sound.push(CUE_COIN_CHIME, 0.78 * s.settings.sfx_vol, 0.85, 0.0)
+            } else {
+                s.player.bombs += 1
+                s.sound.push(CUE_COIN_CHIME, 0.75 * s.settings.sfx_vol, 0.92, 0.0)
+            }
+        }
+    }
+
+    for i in 0u64..MAX_CASINGS {
+        if !s.casings[i].active { continue }
+        s.casings[i].age += eff_dt
+        if s.casings[i].age > 2.4 {
+            s.casings[i].active = false
+            continue
+        }
+        if s.casings[i].z_hop > 0.0 || s.casings[i].vz > 0.0 {
+            s.casings[i].z_hop += s.casings[i].vz * eff_dt
+            s.casings[i].vz -= 560.0 * eff_dt
+            s.casings[i].x += s.casings[i].vx * eff_dt
+            s.casings[i].y += s.casings[i].vy * eff_dt
+            s.casings[i].rot += s.casings[i].vrot * eff_dt
+            if s.casings[i].z_hop <= 0.0 {
+                s.casings[i].z_hop = 0.0
+                if gota.math.absf(s.casings[i].vz) > 45.0 {
+                    s.casings[i].vz = -s.casings[i].vz * 0.42
+                    s.casings[i].vx *= 0.55
+                    s.casings[i].vy *= 0.55
+                let _ = s.sound.push(CUE_SHELL_CLINK, 0.28 * s.settings.sfx_vol, s.rand_range(0.92, 1.18), 0.0)
+                } else {
+                    s.casings[i].vz = 0.0
+                    s.casings[i].vx = 0.0
+                    s.casings[i].vy = 0.0
+                }
+            }
+        }
+    }
+
+    for i in 0u64..MAX_VFX {
+        if !s.vfx[i].active { continue }
+        s.vfx[i].age += eff_dt
+        s.vfx[i].x += s.vfx[i].vx * eff_dt
+        s.vfx[i].y += s.vfx[i].vy * eff_dt
+        if s.vfx[i].age >= s.vfx[i].max_age {
+            s.vfx[i].active = false
+        }
+    }
+
+    let ccfg = cam2d_config()
+    s.cam.step(
+        s.player.body.x,
+        s.player.body.y,
+        s.player.aim_x,
+        s.player.aim_y,
+        s.vp_w,
+        s.vp_h,
+        ccfg,
+        eff_dt,
+    )
+    let half_vw = (960.0 * 0.5) / s.cam.effective_zoom()
+    let half_vh = (540.0 * 0.5) / s.cam.effective_zoom()
+    if ROOM_PIXEL_W > half_vw * 2.0 {
+        s.cam.x = gota.math.clampf(s.cam.x, half_vw - 36.0, ROOM_PIXEL_W - half_vw + 36.0)
+    } else {
+        s.cam.x = ROOM_PIXEL_W * 0.5
+    }
+    if ROOM_PIXEL_H > half_vh * 2.0 {
+        s.cam.y = gota.math.clampf(s.cam.y, half_vh - 28.0, ROOM_PIXEL_H - half_vh + 28.0)
+    } else {
+        s.cam.y = ROOM_PIXEL_H * 0.5
+    }
+}
+
+pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
+    s.shot_mode = shot_id
+    if shot_id == SHOT_NONE { return }
+    s.init_run(0xF1B2_2026u32)
+
+    if shot_id == SHOT_TITLE {
+        s.mode = MODE_TITLE
+        s.cam.x = ROOM_PIXEL_W * 0.5
+        s.cam.y = ROOM_PIXEL_H * 0.5
+        return
+    }
+
+    let combat_idx: u32 = 1
+    let boss_idx: u32 = 1
+    let shop_idx: u32 = 1
+    for i in 0u32..s.room_count {
+        let k = s.rooms[i.to_u64()].kind
+        if k == ROOM_KIND_COMBAT { combat_idx = i }
+        if k == ROOM_KIND_BOSS { boss_idx = i }
+        if k == ROOM_KIND_SHOP { shop_idx = i }
+    }
+
+    if shot_id == SHOT_COMBAT {
+        s.mode = MODE_PLAY
+        s.rooms[0].visited = true
+        s.rooms[combat_idx.to_u64()].visited = true
+        s.rooms[shop_idx.to_u64()].visited = true
+        s.load_room(combat_idx, -1)
+        s.clear_room_entities()
+        s.doors_locked = true
+        let cx = ROOM_PIXEL_W * 0.5
+        let cy = ROOM_PIXEL_H * 0.5
+        s.player.body.x = cx - 145.0
+        s.player.body.y = cy + 12.0
+        s.player.aim_x = cx + 190.0
+        s.player.aim_y = cy - 10.0
+        s.player.aim_angle = -0.06
+        s.player.facing = 1.0
+        s.player.primary_wpn = WPN_BLUNDERBUSS
+        s.player.secondary_wpn = WPN_MALLET
+        s.player.hearts_half = 10
+        s.player.coins = 42
+        s.player.keys = 2
+        s.player.bombs = 2
+        s.scourge = 3
+        s.score = 1840
+        s.toast_timer = 0.0
+
+        s.spawn_prop(PROP_RBC, cx - 220.0, cy - 95.0)
+        s.spawn_prop(PROP_RBC, cx - 35.0, cy - 120.0)
+        s.spawn_prop(PROP_RBC, cx - 55.0, cy + 115.0)
+        s.spawn_prop(PROP_RBC, cx + 65.0, cy + 25.0)
+        s.spawn_prop(PROP_CRATE, cx - 290.0, cy + 115.0)
+        s.spawn_prop(PROP_KEG, cx + 145.0, cy - 125.0)
+
+        s.spawn_enemy(ENEMY_GERM, cx + 175.0, cy - 105.0, false)
+        s.spawn_enemy(ENEMY_OCTOPUS, cx + 140.0, cy + 15.0, false)
+        s.spawn_enemy(ENEMY_THUG, cx + 235.0, cy - 35.0, true)
+        s.spawn_enemy(ENEMY_PHONOGRAPH, cx + 215.0, cy + 115.0, false)
+
+        s.spawn_bullet(true, BULLET_MARIGOLD, cx - 70.0, cy - 22.0, 420.0, -70.0, 8.5, 10.0, 1.0, 0.0, false, 0)
+        s.spawn_bullet(true, BULLET_BUBBLE, cx - 35.0, cy + 4.0, 460.0, 10.0, 9.0, 10.0, 1.0, 0.0, false, 0)
+        s.spawn_bullet(true, BULLET_MARIGOLD, cx - 65.0, cy + 32.0, 420.0, 80.0, 8.5, 10.0, 1.0, 0.0, false, 0)
+        s.spawn_bullet(true, BULLET_BUBBLE, cx + 15.0, cy - 8.0, 460.0, -15.0, 9.0, 10.0, 1.0, 0.0, false, 0)
+        s.spawn_bullet(false, BULLET_CHERRY, cx + 75.0, cy - 65.0, -210.0, 25.0, 8.0, 1.0, 2.0, 0.0, false, 0)
+        s.spawn_bullet(false, BULLET_CHERRY, cx + 95.0, cy + 68.0, -195.0, -40.0, 8.0, 1.0, 2.0, 0.0, false, 0)
+        s.spawn_bullet(false, BULLET_SCOURGE, cx + 120.0, cy - 18.0, -225.0, 10.0, 9.5, 2.0, 2.0, 0.0, false, 0)
+        s.spawn_bullet(false, BULLET_BUBBLE, cx + 45.0, cy + 88.0, -180.0, -65.0, 8.0, 1.0, 2.0, 0.0, false, 0)
+
+        s.push_vfx(VFX_MUZZLE, cx - 102.0, cy + 6.0, 0.0, 0.0, -0.06, 1.25, 0.30, 1.0, 0.92, 0.55)
+        s.push_vfx(VFX_DUST, cx - 190.0, cy + 28.0, 0.0, 0.0, 0.0, 1.15, 0.50, 1.0, 0.96, 0.88)
+        s.push_vfx(VFX_POP, cx + 108.0, cy - 92.0, 0.0, 0.0, -0.10, 1.15, 0.55, 1.0, 0.96, 0.88)
+        s.push_decal(UV_DECAL_BLOOD, cx + 150.0, cy + 62.0, 56.0, 0.4, 0.78)
+        s.push_decal(UV_DECAL_PLASMA, cx - 120.0, cy + 95.0, 58.0, -0.3, 0.72)
+        s.muzzle_light_t = 0.20
+        s.muzzle_light_x = cx - 96.0
+        s.muzzle_light_y = cy + 6.0
+        s.cam.x = cx
+        s.cam.y = cy
+        return
+    }
+
+    if shot_id == SHOT_BOSS {
+        s.mode = MODE_PLAY
+        for i in 0u32..s.room_count { s.rooms[i.to_u64()].visited = true }
+        s.collector_hunting = true
+        s.load_room(boss_idx, -1)
+        let cx = ROOM_PIXEL_W * 0.5
+        let cy = ROOM_PIXEL_H * 0.5
+        s.player.body.x = cx - 195.0
+        s.player.body.y = cy + 55.0
+        s.player.aim_x = cx + 125.0
+        s.player.aim_y = cy - 25.0
+        s.player.aim_angle = -0.22
+        s.player.facing = 1.0
+        s.player.primary_wpn = WPN_TOMMY
+        s.player.secondary_wpn = WPN_MALLET
+        s.player.hearts_half = 9
+        s.player.coins = 68
+        s.scourge = 5
+        s.score = 6420
+        s.toast_timer = 0.0
+        s.boss_intro_t = 0.0
+        for i in 0u64..MAX_ENEMIES {
+            if s.enemies[i].active && s.enemies[i].kind == ENEMY_DON_CLOT {
+                s.enemies[i].body.x = cx + 125.0
+                s.enemies[i].body.y = cy - 22.0
+                s.enemies[i].hp = s.enemies[i].max_hp * 0.30
+                s.enemies[i].phase = 1
+                s.enemies[i].possessed = true
+            }
+        }
+        s.spawn_enemy(ENEMY_COLLECTOR, cx + 225.0, cy - 115.0, true)
+        for k in 0u32..10u32 {
+            let a = k.to_f32() * (gota.math.TAU / 10.0)
+            let bx = cx + 125.0 + gota.math.cosf(a) * 105.0
+            let by = cy - 22.0 + gota.math.sinf(a) * 105.0
+            let bk = if k % 2 == 0 { BULLET_SCOURGE } else { BULLET_CHERRY }
+            s.spawn_bullet(false, bk, bx, by, gota.math.cosf(a) * 190.0, gota.math.sinf(a) * 190.0, 9.0, 2.0, 2.5, 0.0, false, 0)
+        }
+        s.push_decal(UV_DECAL_SCORCH, cx + 45.0, cy + 40.0, 92.0, 0.2, 0.85)
+        s.push_vfx(VFX_POP, cx + 60.0, cy - 95.0, 0.0, 0.0, 0.08, 1.25, 0.55, 1.0, 0.92, 0.80)
+        s.blast_light_t = 0.25
+        s.blast_light_x = cx + 125.0
+        s.blast_light_y = cy - 22.0
+        s.cam.x = cx
+        s.cam.y = cy
+        return
+    }
+
+    if shot_id == SHOT_SHOP {
+        s.mode = MODE_PLAY
+        s.rooms[0].visited = true
+        s.rooms[shop_idx.to_u64()].visited = true
+        s.load_room(shop_idx, -1)
+        let cx = ROOM_PIXEL_W * 0.5
+        let cy = ROOM_PIXEL_H * 0.5
+        s.player.body.x = cx - 45.0
+        s.player.body.y = cy + 108.0
+        s.player.aim_x = cx + 205.0
+        s.player.aim_y = cy + 15.0
+        s.player.aim_angle = -0.34
+        s.player.facing = 1.0
+        s.player.coins = 55
+        s.player.keys = 2
+        s.player.bombs = 3
+        s.scourge = 2
+        s.score = 3150
+        s.toast_timer = 0.0
+        s.cam.x = cx
+        s.cam.y = cy
+        return
+    }
+
+    if shot_id == SHOT_SETTINGS {
+        s.apply_shot_preset(SHOT_COMBAT)
+        s.prev_mode = MODE_PLAY
+        s.mode = MODE_SETTINGS
+        return
+    }
+
+    if shot_id == SHOT_SUMMARY {
+        s.apply_shot_preset(SHOT_BOSS)
+        s.victory = true
+        s.floor = 1
+        s.score = 18450
+        s.best_score = 21200
+        s.scourge = 5
+        s.kills = 26
+        s.reflected_shots = 9
+        s.mode = MODE_SUMMARY
+        return
+    }
+}

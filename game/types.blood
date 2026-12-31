@@ -1,0 +1,612 @@
+namespace fibrin
+
+pub const SIM_HZ: f32 = 120.0
+pub const SIM_DT: f32 = 1.0 / SIM_HZ
+pub const MAX_SCOURGE: u32 = 10
+pub const DODGE_IFRAME_SEC: f32 = 0.25
+pub const DODGE_RECOVERY_SEC: f32 = 0.20
+pub const DODGE_BUFFER_SEC: f32 = 0.10
+pub const SHERIFF_SPEED: f32 = 245.0
+pub const DODGE_SPEED: f32 = 470.0
+
+pub const TILE_SIZE: f32 = 48.0
+pub const ROOM_W: u32 = 19
+pub const ROOM_H: u32 = 13
+pub const ROOM_PIXEL_W: f32 = 912.0
+pub const ROOM_PIXEL_H: f32 = 624.0
+pub const FLOOR_COLS: u32 = 5
+pub const FLOOR_ROWS: u32 = 5
+pub const MAX_ROOMS: u64 = 8
+
+pub const MAX_ENEMIES: u64 = 24
+pub const MAX_BULLETS: u64 = 160
+pub const MAX_PROPS: u64 = 32
+pub const MAX_PICKUPS: u64 = 32
+pub const MAX_VFX: u64 = 64
+pub const MAX_CASINGS: u64 = 48
+pub const MAX_BOMBS: u64 = 12
+pub const MAX_SHOP_ITEMS: u64 = 4
+
+pub const MODE_TITLE: u32 = 0
+pub const MODE_PLAY: u32 = 1
+pub const MODE_PAUSE: u32 = 2
+pub const MODE_SETTINGS: u32 = 3
+pub const MODE_BESTIARY: u32 = 4
+pub const MODE_SUMMARY: u32 = 5
+
+pub const ROOM_KIND_START: u32 = 0
+pub const ROOM_KIND_COMBAT: u32 = 1
+pub const ROOM_KIND_TREASURE: u32 = 2
+pub const ROOM_KIND_SHOP: u32 = 3
+pub const ROOM_KIND_SHRINE: u32 = 4
+pub const ROOM_KIND_BOSS: u32 = 5
+
+pub const DIR_N: u32 = 0
+pub const DIR_E: u32 = 1
+pub const DIR_S: u32 = 2
+pub const DIR_W: u32 = 3
+
+pub const WPN_BLUNDERBUSS: u32 = 0
+pub const WPN_SIPHON: u32 = 1
+pub const WPN_TOMMY: u32 = 2
+pub const WPN_MALLET: u32 = 3
+
+pub const ENEMY_GERM: u32 = 0
+pub const ENEMY_OCTOPUS: u32 = 1
+pub const ENEMY_THUG: u32 = 2
+pub const ENEMY_PHONOGRAPH: u32 = 3
+pub const ENEMY_DON_CLOT: u32 = 4
+pub const ENEMY_COLLECTOR: u32 = 5
+
+pub const BULLET_MARIGOLD: u32 = 0
+pub const BULLET_BUBBLE: u32 = 1
+pub const BULLET_CHERRY: u32 = 2
+pub const BULLET_SCOURGE: u32 = 3
+
+pub const PROP_RBC: u32 = 0
+pub const PROP_CRATE: u32 = 1
+pub const PROP_KEG: u32 = 2
+pub const PROP_PEDESTAL: u32 = 3
+pub const PROP_SHRINE: u32 = 4
+pub const PROP_SHOPKEEPER: u32 = 5
+
+pub const PICKUP_HEART_FULL: u32 = 0
+pub const PICKUP_HEART_HALF: u32 = 1
+pub const PICKUP_COIN: u32 = 2
+pub const PICKUP_KEY: u32 = 3
+pub const PICKUP_BOMB: u32 = 4
+
+pub const VFX_POP: u32 = 0
+pub const VFX_MUZZLE: u32 = 1
+pub const VFX_DUST: u32 = 2
+pub const VFX_SPARK: u32 = 3
+pub const VFX_MALLET_ARC: u32 = 4
+
+pub const CUE_BLUNDERBUSS: u32 = 1
+pub const CUE_SIPHON: u32 = 2
+pub const CUE_CORK_TOMMY: u32 = 3
+pub const CUE_MALLET_SWING: u32 = 4
+pub const CUE_MALLET_REFLECT: u32 = 5
+pub const CUE_ROLL_WHOOSH: u32 = 6
+pub const CUE_SHELL_CLINK: u32 = 7
+pub const CUE_POP_HIT: u32 = 8
+pub const CUE_CRATE_SMASH: u32 = 9
+pub const CUE_KEG_BOOM: u32 = 10
+pub const CUE_COIN_CHIME: u32 = 11
+pub const CUE_HEART_PICKUP: u32 = 12
+pub const CUE_DOOR_SLAM: u32 = 13
+pub const CUE_SCOURGE_LAUGH: u32 = 14
+pub const CUE_BOSS_SLAM: u32 = 15
+pub const CUE_HURT_BOING: u32 = 16
+pub const CUE_SOUNDTRACK: u32 = 17
+
+pub const SHOT_NONE: u32 = 0
+pub const SHOT_TITLE: u32 = 1
+pub const SHOT_COMBAT: u32 = 2
+pub const SHOT_BOSS: u32 = 3
+pub const SHOT_SHOP: u32 = 4
+pub const SHOT_SETTINGS: u32 = 5
+pub const SHOT_SUMMARY: u32 = 6
+
+@repr(C)
+@derive(Copy)
+pub struct RoomNode {
+    pub active: bool
+    pub kind: u32
+    pub gx: u32
+    pub gy: u32
+    pub visited: bool
+    pub cleared: bool
+    pub collapsed: bool
+    pub doors: [i32; 4]
+    pub layout_seed: u32
+}
+
+pub const EMPTY_ROOM_NODE: RoomNode = RoomNode {
+    active: false
+    kind: ROOM_KIND_COMBAT
+    gx: 0
+    gy: 0
+    visited: false
+    cleared: false
+    collapsed: false
+    doors: [-1i32; 4]
+    layout_seed: 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Enemy {
+    pub active: bool
+    pub kind: u32
+    pub body: gota.physics.Body2D
+    pub hp: f32
+    pub max_hp: f32
+    pub z_hop: f32
+    pub vz: f32
+    pub facing: f32
+    pub state_timer: f32
+    pub fire_cd: f32
+    pub telegraph: f32
+    pub burst_left: u32
+    pub burst_cd: f32
+    pub phase: u32
+    pub spin_angle: f32
+    pub hit_flash: f32
+    pub squash: f32
+    pub anim_t: f32
+    pub scourged: bool
+    pub possessed: bool
+}
+
+pub const EMPTY_ENEMY: Enemy = Enemy {
+    active: false
+    kind: ENEMY_GERM
+    body: gota.physics.EMPTY_BODY_2D
+    hp: 0.0
+    max_hp: 1.0
+    z_hop: 0.0
+    vz: 0.0
+    facing: 1.0
+    state_timer: 0.0
+    fire_cd: 0.0
+    telegraph: 0.0
+    burst_left: 0
+    burst_cd: 0.0
+    phase: 0
+    spin_angle: 0.0
+    hit_flash: 0.0
+    squash: 0.0
+    anim_t: 0.0
+    scourged: false
+    possessed: false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Bullet {
+    pub active: bool
+    pub from_player: bool
+    pub reflected: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub radius: f32
+    pub damage: f32
+    pub life: f32
+    pub max_life: f32
+    pub homing: f32
+    pub splits: bool
+    pub bounces: u32
+    pub rot: f32
+}
+
+pub const EMPTY_BULLET: Bullet = Bullet {
+    active: false
+    from_player: true
+    reflected: false
+    kind: BULLET_MARIGOLD
+    x: 0.0
+    y: 0.0
+    vx: 0.0
+    vy: 0.0
+    radius: 7.0
+    damage: 1.0
+    life: 0.0
+    max_life: 1.0
+    homing: 0.0
+    splits: false
+    bounces: 0
+    rot: 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Prop {
+    pub active: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub radius: f32
+    pub hp: f32
+    pub fuse: f32
+    pub lit: bool
+    pub bounce: f32
+    pub hit_flash: f32
+    pub uses_left: u32
+    pub taken: bool
+}
+
+pub const EMPTY_PROP: Prop = Prop {
+    active: false
+    kind: PROP_RBC
+    x: 0.0
+    y: 0.0
+    radius: 20.0
+    hp: 10.0
+    fuse: 0.0
+    lit: false
+    bounce: 0.0
+    hit_flash: 0.0
+    uses_left: 0
+    taken: false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Pickup {
+    pub active: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub z_hop: f32
+    pub vz: f32
+    pub age: f32
+}
+
+pub const EMPTY_PICKUP: Pickup = Pickup {
+    active: false
+    kind: PICKUP_COIN
+    x: 0.0
+    y: 0.0
+    vx: 0.0
+    vy: 0.0
+    z_hop: 0.0
+    vz: 0.0
+    age: 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BombEntity {
+    pub active: bool
+    pub from_player: bool
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub z_hop: f32
+    pub vz: f32
+    pub fuse: f32
+    pub radius: f32
+}
+
+pub const EMPTY_BOMB: BombEntity = BombEntity {
+    active: false
+    from_player: true
+    x: 0.0
+    y: 0.0
+    vx: 0.0
+    vy: 0.0
+    z_hop: 0.0
+    vz: 0.0
+    fuse: 0.0
+    radius: 105.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct VfxBurst {
+    pub active: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub rot: f32
+    pub scale: f32
+    pub age: f32
+    pub max_age: f32
+    pub r: f32
+    pub g: f32
+    pub b: f32
+}
+
+pub const EMPTY_VFX: VfxBurst = VfxBurst {
+    active: false
+    kind: VFX_POP
+    x: 0.0
+    y: 0.0
+    vx: 0.0
+    vy: 0.0
+    rot: 0.0
+    scale: 1.0
+    age: 0.0
+    max_age: 0.3
+    r: 1.0
+    g: 1.0
+    b: 1.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ShellCasing {
+    pub active: bool
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub z_hop: f32
+    pub vz: f32
+    pub rot: f32
+    pub vrot: f32
+    pub age: f32
+}
+
+pub const EMPTY_CASING: ShellCasing = ShellCasing {
+    active: false
+    x: 0.0
+    y: 0.0
+    vx: 0.0
+    vy: 0.0
+    z_hop: 0.0
+    vz: 0.0
+    rot: 0.0
+    vrot: 0.0
+    age: 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ShopOffer {
+    pub active: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub cost: u32
+    pub sold: bool
+    pub is_scourge_deal: bool
+}
+
+pub const EMPTY_SHOP_OFFER: ShopOffer = ShopOffer {
+    active: false
+    kind: 0
+    x: 0.0
+    y: 0.0
+    cost: 0
+    sold: false
+    is_scourge_deal: false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Settings {
+    pub music_vol: f32
+    pub sfx_vol: f32
+    pub screen_shake: bool
+    pub vintage_grain: bool
+}
+
+pub const DEFAULT_SETTINGS: Settings = Settings {
+    music_vol: 0.72
+    sfx_vol: 0.85
+    screen_shake: true
+    vintage_grain: true
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Player {
+    pub body: gota.physics.Body2D
+    pub z_hop: f32
+    pub aim_x: f32
+    pub aim_y: f32
+    pub aim_angle: f32
+    pub facing: f32
+    pub hearts_half: u32
+    pub max_hearts_half: u32
+    pub coins: u32
+    pub keys: u32
+    pub bombs: u32
+    pub primary_wpn: u32
+    pub secondary_wpn: u32
+    pub damage_mult: f32
+    pub fire_rate_mult: f32
+    pub fire_cd: f32
+    pub recoil_kick: f32
+    pub mallet_swing_t: f32
+    pub dodge_timer: f32
+    pub dodge_recovery: f32
+    pub dodge_buffer: f32
+    pub dodge_dir_x: f32
+    pub dodge_dir_y: f32
+    pub hurt_invuln: f32
+    pub hit_flash: f32
+    pub run_anim: f32
+    pub squash: f32
+    pub weapon_swap_cd: f32
+}
+
+pub const EMPTY_PLAYER: Player = Player {
+    body: gota.physics.EMPTY_BODY_2D
+    z_hop: 0.0
+    aim_x: 456.0
+    aim_y: 312.0
+    aim_angle: 0.0
+    facing: 1.0
+    hearts_half: 12
+    max_hearts_half: 12
+    coins: 0
+    keys: 1
+    bombs: 2
+    primary_wpn: WPN_BLUNDERBUSS
+    secondary_wpn: WPN_MALLET
+    damage_mult: 1.0
+    fire_rate_mult: 1.0
+    fire_cd: 0.0
+    recoil_kick: 0.0
+    mallet_swing_t: 0.0
+    dodge_timer: 0.0
+    dodge_recovery: 0.0
+    dodge_buffer: 0.0
+    dodge_dir_x: 1.0
+    dodge_dir_y: 0.0
+    hurt_invuln: 0.0
+    hit_flash: 0.0
+    run_anim: 0.0
+    squash: 0.0
+    weapon_swap_cd: 0.0
+}
+
+@repr(C)
+pub struct State {
+    pub mode: u32
+    pub prev_mode: u32
+    pub victory: bool
+    pub floor: u32
+    pub score: i32
+    pub best_score: i32
+    pub scourge: u32
+    pub kills: u32
+    pub reflected_shots: u32
+    pub elapsed: f32
+    pub rng: u32
+    pub run_seed: u32
+    pub save_dirty: bool
+    pub shot_mode: u32
+
+    pub clock: gota.physics.FixedClock
+    pub hitstop: gota.physics.HitstopClock
+    pub input: gota.input.InputState
+    pub cam: gota.camera.Camera2D
+    pub sound: gota.audio.SoundQueue
+    pub loops: gota.audio.LoopBank
+    pub settings: Settings
+
+    pub ptr_x: f32
+    pub ptr_y: f32
+    pub ptr_down: bool
+    pub ptr_pressed: bool
+    pub ptr_released: bool
+    pub rmb_pressed: bool
+    pub swap_queued: bool
+    pub vp_w: f32
+    pub vp_h: f32
+
+    pub rooms: [RoomNode; 8]
+    pub room_count: u32
+    pub current_room: u32
+    pub doors_locked: bool
+    pub room_transition_cd: f32
+
+    pub collector_hunting: bool
+    pub collector_warning: f32
+    pub collector_active: bool
+    pub treasure_taken_room: i32
+
+    pub toast_timer: f32
+    pub toast_kind: u32
+    pub boss_intro_t: f32
+    pub muzzle_light_t: f32
+    pub muzzle_light_x: f32
+    pub muzzle_light_y: f32
+    pub blast_light_t: f32
+    pub blast_light_x: f32
+    pub blast_light_y: f32
+
+    pub player: Player
+    pub grid: gota.physics.TileGrid2D
+    pub tilemap: gota.sprite.Tilemap2D
+    pub spatial: gota.physics.SpatialHash2D
+    pub decals: gota.sprite.DecalRing2D
+    pub batch: gota.sprite.SpriteBatch
+
+    pub enemies: [Enemy; 24]
+    pub bullets: [Bullet; 160]
+    pub props: [Prop; 32]
+    pub pickups: [Pickup; 32]
+    pub bombs: [BombEntity; 12]
+    pub vfx: [VfxBurst; 64]
+    pub casings: [ShellCasing; 48]
+    pub shop_offers: [ShopOffer; 4]
+}
+
+pub fn State.next_u32(mut s: State) -> u32 {
+    let x = s.rng
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    if x == 0u32 { x = 0x9E37_79B9u32 }
+    s.rng = x
+    x
+}
+
+pub fn State.rand_f32(mut s: State) -> f32 {
+    (s.next_u32() & 0xFFFFu32).to_f32() / 65535.0
+}
+
+pub fn State.rand_range(mut s: State, lo: f32, hi: f32) -> f32 {
+    lo + (hi - lo) * s.rand_f32()
+}
+
+pub fn scourge_multiplier(scourge: u32) -> f32 {
+    let clamped = if scourge > MAX_SCOURGE { MAX_SCOURGE } else { scourge }
+    1.0 + clamped.to_f32() * 0.1
+}
+
+pub fn weapon_name(wpn: u32) -> str {
+    if wpn == WPN_BLUNDERBUSS { "BLUNDERBUSS" }
+    else if wpn == WPN_SIPHON { "SODA SIPHON" }
+    else if wpn == WPN_TOMMY { "CORK TOMMY" }
+    else { "REFLEX MALLET" }
+}
+
+pub fn weapon_uv(wpn: u32) -> SpriteUv {
+    if wpn == WPN_BLUNDERBUSS { UV_WPN_BLUNDERBUSS }
+    else if wpn == WPN_SIPHON { UV_WPN_SIPHON }
+    else if wpn == WPN_TOMMY { UV_WPN_TOMMY }
+    else { UV_WPN_MALLET }
+}
+
+pub fn room_kind_title(kind: u32) -> str {
+    if kind == ROOM_KIND_START { "01 ATRIUM PARLOR" }
+    else if kind == ROOM_KIND_TREASURE { "SCOURGE VAULT" }
+    else if kind == ROOM_KIND_SHOP { "APOTHECARY SHOP" }
+    else if kind == ROOM_KIND_SHRINE { "GREED DICE SHRINE" }
+    else if kind == ROOM_KIND_BOSS { "DON CLOT CHAMBER" }
+    else { "ARTERIAL HALL" }
+}
+
+pub fn cam2d_config() -> gota.camera.Camera2DConfig {
+    gota.camera.Camera2DConfig {
+        follow_omega: 10.0
+        lookahead_max: 54.0
+        lookahead_scale: 0.18
+        lookahead_omega: 11.0
+        player_pad_x: 110.0
+        player_pad_y: 84.0
+        trauma_decay: 2.1
+        shake_max_px: 13.0
+        shake_max_rot: 0.022
+        recoil_decay: 18.0
+        zoom_decay: 11.0
+        base_zoom: 1.0
+        min_zoom: 0.5
+        max_zoom: 2.0
+        pixel_snap: false
+    }
+}

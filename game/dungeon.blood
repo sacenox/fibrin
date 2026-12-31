@@ -1,0 +1,494 @@
+namespace fibrin
+
+priv fn find_room_at(rooms: [RoomNode], count: u32, gx: u32, gy: u32) -> i32 {
+    for i in 0u32..count {
+        let r = rooms[i.to_u64()]
+        if r.active && r.gx == gx && r.gy == gy {
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+priv fn opposite_dir(dir: u32) -> u32 {
+    (dir + 2) % 4
+}
+
+priv fn step_grid(gx: u32, gy: u32, dir: u32) -> (bool, u32, u32) {
+    if dir == DIR_N {
+        if gy == 0 { return (false, gx, gy) }
+        return (true, gx, gy - 1)
+    } else if dir == DIR_E {
+        if gx + 1 >= FLOOR_COLS { return (false, gx, gy) }
+        return (true, gx + 1, gy)
+    } else if dir == DIR_S {
+        if gy + 1 >= FLOOR_ROWS { return (false, gx, gy) }
+        return (true, gx, gy + 1)
+    } else {
+        if gx == 0 { return (false, gx, gy) }
+        return (true, gx - 1, gy)
+    }
+}
+
+priv fn grid_dist(ax: u32, ay: u32, bx: u32, by: u32) -> u32 {
+    let dx = if ax >= bx { ax - bx } else { bx - ax }
+    let dy = if ay >= by { ay - by } else { by - ay }
+    dx + dy
+}
+
+pub fn State.generate_floor(mut s: State, seed: u32) {
+    s.run_seed = if seed == 0u32 { 0xF1B2_1930u32 } else { seed }
+    s.rng = s.run_seed
+    for i in 0u64..MAX_ROOMS {
+        s.rooms[i] = EMPTY_ROOM_NODE
+    }
+
+    s.rooms[0] = RoomNode {
+        active: true
+        kind: ROOM_KIND_START
+        gx: 2
+        gy: 2
+        visited: true
+        cleared: true
+        collapsed: false
+        doors: [-1i32; 4]
+        layout_seed: s.next_u32()
+    }
+    s.room_count = 1
+
+    let attempts: u32 = 0
+    while s.room_count < 8 && attempts < 256 {
+        attempts += 1
+        let base_idx = s.next_u32() % s.room_count
+        let dir = s.next_u32() % 4
+        let base = s.rooms[base_idx.to_u64()]
+        let (ok, nx, ny) = step_grid(base.gx, base.gy, dir)
+        if !ok { continue }
+        if find_room_at(s.rooms, s.room_count, nx, ny) >= 0 { continue }
+
+        let neighbors: u32 = 0
+        for d in 0u32..4u32 {
+            let (nok, ax, ay) = step_grid(nx, ny, d)
+            if nok && find_room_at(s.rooms, s.room_count, ax, ay) >= 0 {
+                neighbors += 1
+            }
+        }
+        if neighbors > 1 && attempts < 140 { continue }
+
+        let idx = s.room_count.to_u64()
+        s.rooms[idx] = RoomNode {
+            active: true
+            kind: ROOM_KIND_COMBAT
+            gx: nx
+            gy: ny
+            visited: false
+            cleared: false
+            collapsed: false
+            doors: [-1i32; 4]
+            layout_seed: s.next_u32()
+        }
+        s.rooms[base_idx.to_u64()].doors[dir.to_u64()] = idx.to_i32()
+        s.rooms[idx].doors[opposite_dir(dir).to_u64()] = base_idx.to_i32()
+        s.room_count += 1
+    }
+
+    for i in 0u32..s.room_count {
+        for d in 0u32..4u32 {
+            if s.rooms[i.to_u64()].doors[d.to_u64()] >= 0 { continue }
+            let (ok, nx, ny) = step_grid(s.rooms[i.to_u64()].gx, s.rooms[i.to_u64()].gy, d)
+            if !ok { continue }
+            let nb = find_room_at(s.rooms, s.room_count, nx, ny)
+            if nb >= 0 && (s.next_u32() % 5 == 0) {
+                s.rooms[i.to_u64()].doors[d.to_u64()] = nb
+                s.rooms[nb.to_u64()].doors[opposite_dir(d).to_u64()] = i.to_i32()
+            }
+        }
+    }
+
+    let boss_idx: u32 = 1
+    let best_dist: u32 = 0
+    for i in 1u32..s.room_count {
+        let r = s.rooms[i.to_u64()]
+        let dist = grid_dist(r.gx, r.gy, 2, 2)
+        if dist >= best_dist {
+            best_dist = dist
+            boss_idx = i
+        }
+    }
+    s.rooms[boss_idx.to_u64()].kind = ROOM_KIND_BOSS
+
+    let assigned_treasure = false
+    let assigned_shop = false
+    let assigned_shrine = false
+    for i in 1u32..s.room_count {
+        if i == boss_idx { continue }
+        let deg: u32 = 0
+        for d in 0u32..4u32 {
+            if s.rooms[i.to_u64()].doors[d.to_u64()] >= 0 { deg += 1 }
+        }
+        if deg == 1 {
+            if !assigned_treasure {
+                s.rooms[i.to_u64()].kind = ROOM_KIND_TREASURE
+                s.rooms[i.to_u64()].cleared = true
+                assigned_treasure = true
+            } else if !assigned_shop {
+                s.rooms[i.to_u64()].kind = ROOM_KIND_SHOP
+                s.rooms[i.to_u64()].cleared = true
+                assigned_shop = true
+            } else if !assigned_shrine {
+                s.rooms[i.to_u64()].kind = ROOM_KIND_SHRINE
+                s.rooms[i.to_u64()].cleared = true
+                assigned_shrine = true
+            }
+        }
+    }
+    for i in 1u32..s.room_count {
+        if s.rooms[i.to_u64()].kind != ROOM_KIND_COMBAT { continue }
+        if !assigned_treasure {
+            s.rooms[i.to_u64()].kind = ROOM_KIND_TREASURE
+            s.rooms[i.to_u64()].cleared = true
+            assigned_treasure = true
+        } else if !assigned_shop {
+            s.rooms[i.to_u64()].kind = ROOM_KIND_SHOP
+            s.rooms[i.to_u64()].cleared = true
+            assigned_shop = true
+        } else if !assigned_shrine {
+            s.rooms[i.to_u64()].kind = ROOM_KIND_SHRINE
+            s.rooms[i.to_u64()].cleared = true
+            assigned_shrine = true
+        }
+    }
+
+    s.current_room = 0
+    s.treasure_taken_room = -1
+    s.collector_hunting = false
+    s.collector_warning = 0.0
+    s.collector_active = false
+}
+
+pub fn State.room_reachable_count(s: State) -> u32 {
+    let seen = [false; 8]
+    let queue = [0u32; 8]
+    let qh: u64 = 0
+    let qt: u64 = 0
+    if s.room_count == 0 { return 0 }
+    seen[0] = true
+    queue[qt] = 0
+    qt += 1
+    let visited: u32 = 0
+    while qh < qt {
+        let cur = queue[qh]
+        qh += 1
+        visited += 1
+        let r = s.rooms[cur.to_u64()]
+        for d in 0u32..4u32 {
+            let nb = r.doors[d.to_u64()]
+            if nb >= 0 && nb.to_u32() < s.room_count {
+                let nu = nb.to_u64()
+                if !seen[nu] {
+                    seen[nu] = true
+                    queue[qt] = nb.to_u32()
+                    qt += 1
+                }
+            }
+        }
+    }
+    visited
+}
+
+pub fn State.clear_room_entities(mut s: State) {
+    for i in 0u64..MAX_ENEMIES { s.enemies[i] = EMPTY_ENEMY }
+    for i in 0u64..MAX_BULLETS { s.bullets[i] = EMPTY_BULLET }
+    for i in 0u64..MAX_PROPS { s.props[i] = EMPTY_PROP }
+    for i in 0u64..MAX_PICKUPS { s.pickups[i] = EMPTY_PICKUP }
+    for i in 0u64..MAX_BOMBS { s.bombs[i] = EMPTY_BOMB }
+    for i in 0u64..MAX_VFX { s.vfx[i] = EMPTY_VFX }
+    for i in 0u64..MAX_CASINGS { s.casings[i] = EMPTY_CASING }
+    for i in 0u64..MAX_SHOP_ITEMS { s.shop_offers[i] = EMPTY_SHOP_OFFER }
+    s.decals.clear()
+    s.collector_active = false
+}
+
+pub fn State.spawn_prop(mut s: State, kind: u32, x: f32, y: f32) -> i32 {
+    for i in 0u64..MAX_PROPS {
+        if !s.props[i].active {
+            let rad: f32 = if kind == PROP_RBC {
+                23.0
+            } else if kind == PROP_CRATE {
+                20.0
+            } else if kind == PROP_KEG {
+                18.0
+            } else if kind == PROP_SHOPKEEPER {
+                24.0
+            } else {
+                24.0
+            }
+            let hp: f32 = if kind == PROP_CRATE {
+                14.0
+            } else if kind == PROP_KEG {
+                8.0
+            } else {
+                9999.0
+            }
+            s.props[i] = Prop {
+                active: true
+                kind
+                x
+                y
+                radius: rad
+                hp
+                fuse: 0.0
+                lit: false
+                bounce: 0.0
+                hit_flash: 0.0
+                uses_left: if kind == PROP_SHRINE { 3 } else { 1 }
+                taken: false
+            }
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+pub fn State.spawn_enemy(mut s: State, kind: u32, x: f32, y: f32, scourged: bool) -> i32 {
+    for i in 0u64..MAX_ENEMIES {
+        if !s.enemies[i].active {
+            let base_hp: f32 = if kind == ENEMY_GERM {
+                26.0
+            } else if kind == ENEMY_OCTOPUS {
+                34.0
+            } else if kind == ENEMY_THUG {
+                48.0
+            } else if kind == ENEMY_PHONOGRAPH {
+                40.0
+            } else if kind == ENEMY_DON_CLOT {
+                320.0
+            } else {
+                9999.0
+            }
+            let hp = if scourged && kind != ENEMY_DON_CLOT && kind != ENEMY_COLLECTOR {
+                base_hp * 1.45
+            } else {
+                base_hp
+            }
+            let hw: f32 = if kind == ENEMY_DON_CLOT { 26.0 } else if kind == ENEMY_THUG { 18.0 } else { 15.0 }
+            let hh: f32 = if kind == ENEMY_DON_CLOT { 24.0 } else if kind == ENEMY_THUG { 16.0 } else { 14.0 }
+            let body = gota.physics.Body2D {
+                x
+                y
+                half_w: hw
+                half_h: hh
+                vx: 0.0
+                vy: 0.0
+                kb_x: 0.0
+                kb_y: 0.0
+                in_air: kind == ENEMY_COLLECTOR
+            }
+            let init_cd = if kind == ENEMY_DON_CLOT { 1.1 } else { 0.65 + s.rand_f32() * 0.7 }
+            s.enemies[i] = Enemy {
+                active: true
+                kind
+                body
+                hp
+                max_hp: hp
+                z_hop: 0.0
+                vz: 0.0
+                facing: -1.0
+                state_timer: 0.4 + s.rand_f32() * 0.8
+                fire_cd: init_cd
+                telegraph: 0.0
+                burst_left: 0
+                burst_cd: 0.0
+                phase: 0
+                spin_angle: s.rand_f32() * gota.math.TAU
+                hit_flash: 0.0
+                squash: 0.0
+                anim_t: s.rand_f32() * 4.0
+                scourged
+                possessed: false
+            }
+            return i.to_i32()
+        }
+    }
+    -1
+}
+
+pub fn door_world_pos(dir: u32) -> (f32, f32) {
+    if dir == DIR_N { (9.5 * TILE_SIZE, 0.5 * TILE_SIZE) }
+    else if dir == DIR_S { (9.5 * TILE_SIZE, 12.5 * TILE_SIZE) }
+    else if dir == DIR_W { (0.5 * TILE_SIZE, 6.5 * TILE_SIZE) }
+    else { (18.5 * TILE_SIZE, 6.5 * TILE_SIZE) }
+}
+
+pub fn entry_spawn_pos(from_dir: i32) -> (f32, f32) {
+    if from_dir == DIR_N.to_i32() { (9.5 * TILE_SIZE, 2.1 * TILE_SIZE) }
+    else if from_dir == DIR_S.to_i32() { (9.5 * TILE_SIZE, 10.9 * TILE_SIZE) }
+    else if from_dir == DIR_W.to_i32() { (2.1 * TILE_SIZE, 6.5 * TILE_SIZE) }
+    else if from_dir == DIR_E.to_i32() { (16.9 * TILE_SIZE, 6.5 * TILE_SIZE) }
+    else { (9.5 * TILE_SIZE, 6.5 * TILE_SIZE) }
+}
+
+pub fn State.load_room(mut s: State, room_idx: u32, from_dir: i32) {
+    if room_idx >= s.room_count { return }
+    let prev_idx = s.current_room
+    if s.treasure_taken_room >= 0 && prev_idx == s.treasure_taken_room.to_u32() && prev_idx != room_idx {
+        s.rooms[prev_idx.to_u64()].collapsed = true
+    }
+
+    s.current_room = room_idx
+    s.rooms[room_idx.to_u64()].visited = true
+    s.clear_room_entities()
+
+    s.grid = gota.physics.TileGrid2D.new(ROOM_W, ROOM_H, TILE_SIZE)
+    s.tilemap = gota.sprite.Tilemap2D.new(ROOM_W, ROOM_H, TILE_SIZE, TILE_SIZE)
+    let r = s.rooms[room_idx.to_u64()]
+    let lseed = r.layout_seed
+
+    for ty in 0u32..ROOM_H {
+        for tx in 0u32..ROOM_W {
+            let border = tx == 0 || ty == 0 || tx == ROOM_W - 1 || ty == ROOM_H - 1
+            let h = ((tx * 73856093u32) ^ (ty * 19349663u32) ^ lseed) % 7
+            let floor_tile: u16 = if h == 0 { 3u16 } else if h <= 3 { 2u16 } else { 1u16 }
+            s.tilemap.set(tx.to_i32(), ty.to_i32(), floor_tile)
+            if border {
+                s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_SOLID)
+            } else {
+                s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_EMPTY)
+            }
+        }
+    }
+
+    let (px, py) = entry_spawn_pos(from_dir)
+    s.player.body.x = px
+    s.player.body.y = py
+    s.player.body.vx = 0.0
+    s.player.body.vy = 0.0
+    s.player.body.kb_x = 0.0
+    s.player.body.kb_y = 0.0
+    s.room_transition_cd = 0.35
+
+    let cx = ROOM_PIXEL_W * 0.5
+    let cy = ROOM_PIXEL_H * 0.5
+
+    if r.kind == ROOM_KIND_START {
+        s.tilemap.set(3, 3, 4u16)
+        s.grid.set(3, 3, gota.physics.TILE_SLIP)
+        s.tilemap.set(4, 3, 4u16)
+        s.grid.set(4, 3, gota.physics.TILE_SLIP)
+        s.tilemap.set(14, 9, 4u16)
+        s.grid.set(14, 9, gota.physics.TILE_SLIP)
+        s.spawn_prop(PROP_RBC, cx - 170.0, cy - 88.0)
+        s.spawn_prop(PROP_RBC, cx + 170.0, cy + 88.0)
+        s.spawn_prop(PROP_CRATE, cx - 230.0, cy + 120.0)
+        s.spawn_prop(PROP_CRATE, cx + 230.0, cy - 120.0)
+        s.spawn_prop(PROP_KEG, cx + 190.0, cy - 120.0)
+        s.doors_locked = false
+    } else if r.kind == ROOM_KIND_COMBAT {
+        let variant = lseed % 3
+        s.tilemap.set(4, 3, 4u16)
+        s.grid.set(4, 3, gota.physics.TILE_SLIP)
+        s.tilemap.set(5, 3, 4u16)
+        s.grid.set(5, 3, gota.physics.TILE_SLIP)
+        s.tilemap.set(13, 9, 4u16)
+        s.grid.set(13, 9, gota.physics.TILE_SLIP)
+        s.tilemap.set(14, 9, 4u16)
+        s.grid.set(14, 9, gota.physics.TILE_SLIP)
+
+        if variant == 1 {
+            s.tilemap.set(8, 6, 8u16)
+            s.grid.set(8, 6, gota.physics.TILE_CHASM)
+            s.tilemap.set(10, 6, 8u16)
+            s.grid.set(10, 6, gota.physics.TILE_CHASM)
+        }
+
+        s.spawn_prop(PROP_RBC, cx - 160.0, cy - 75.0)
+        s.spawn_prop(PROP_RBC, cx + 160.0, cy + 75.0)
+        s.spawn_prop(PROP_RBC, cx - 150.0, cy + 100.0)
+        s.spawn_prop(PROP_CRATE, cx - 260.0, cy - 130.0)
+        s.spawn_prop(PROP_CRATE, cx + 260.0, cy - 130.0)
+        s.spawn_prop(PROP_KEG, cx, cy - 125.0)
+        s.spawn_prop(PROP_KEG, cx + 150.0, cy - 95.0)
+
+        if !r.cleared {
+            let sc_chance = s.scourge * 8
+            let sc1 = (s.next_u32() % 100) < sc_chance
+            let sc2 = (s.next_u32() % 100) < sc_chance
+            s.spawn_enemy(ENEMY_GERM, cx + 190.0, cy - 110.0, sc1)
+            s.spawn_enemy(ENEMY_OCTOPUS, cx + 150.0, cy + 105.0, sc2)
+            if variant == 0 {
+                s.spawn_enemy(ENEMY_GERM, cx - 190.0, cy - 110.0, false)
+                s.spawn_enemy(ENEMY_THUG, cx + 220.0, cy, sc1)
+            } else if variant == 1 {
+                s.spawn_enemy(ENEMY_PHONOGRAPH, cx, cy + 120.0, sc2)
+                s.spawn_enemy(ENEMY_THUG, cx - 210.0, cy + 90.0, false)
+            } else {
+                s.spawn_enemy(ENEMY_PHONOGRAPH, cx + 210.0, cy - 90.0, sc1)
+                s.spawn_enemy(ENEMY_OCTOPUS, cx - 180.0, cy - 95.0, false)
+                s.spawn_enemy(ENEMY_GERM, cx - 200.0, cy + 100.0, sc2)
+            }
+            s.doors_locked = true
+            let _ = s.sound.push(CUE_DOOR_SLAM, 0.75 * s.settings.sfx_vol, 1.0, 0.0)
+        } else {
+            s.doors_locked = false
+        }
+    } else if r.kind == ROOM_KIND_TREASURE {
+        s.spawn_prop(PROP_PEDESTAL, cx, cy)
+        s.spawn_prop(PROP_CRATE, cx - 190.0, cy - 110.0)
+        s.spawn_prop(PROP_CRATE, cx + 190.0, cy - 110.0)
+        s.spawn_prop(PROP_RBC, cx - 180.0, cy + 115.0)
+        s.spawn_prop(PROP_RBC, cx + 180.0, cy + 115.0)
+        s.doors_locked = false
+    } else if r.kind == ROOM_KIND_SHOP {
+        s.spawn_prop(PROP_SHOPKEEPER, cx, cy - 120.0)
+        s.spawn_prop(PROP_RBC, cx - 260.0, cy + 120.0)
+        s.spawn_prop(PROP_RBC, cx + 260.0, cy + 120.0)
+        s.shop_offers[0] = ShopOffer { active: true, kind: 0, x: cx - 175.0, y: cy + 15.0, cost: 15, sold: false, is_scourge_deal: false }
+        s.shop_offers[1] = ShopOffer { active: true, kind: 1, x: cx - 55.0, y: cy + 15.0, cost: 25, sold: false, is_scourge_deal: false }
+        s.shop_offers[2] = ShopOffer { active: true, kind: 2, x: cx + 65.0, y: cy + 15.0, cost: 35, sold: false, is_scourge_deal: false }
+        s.shop_offers[3] = ShopOffer { active: true, kind: 3, x: cx + 205.0, y: cy + 15.0, cost: 0, sold: false, is_scourge_deal: true }
+        s.doors_locked = false
+    } else if r.kind == ROOM_KIND_SHRINE {
+        s.spawn_prop(PROP_SHRINE, cx, cy)
+        s.spawn_prop(PROP_CRATE, cx - 210.0, cy - 110.0)
+        s.spawn_prop(PROP_CRATE, cx + 210.0, cy + 110.0)
+        s.spawn_prop(PROP_KEG, cx + 210.0, cy - 110.0)
+        s.doors_locked = false
+    } else if r.kind == ROOM_KIND_BOSS {
+        s.tilemap.set(4, 3, 4u16)
+        s.grid.set(4, 3, gota.physics.TILE_SLIP)
+        s.tilemap.set(14, 3, 4u16)
+        s.grid.set(14, 3, gota.physics.TILE_SLIP)
+        s.spawn_prop(PROP_RBC, cx - 190.0, cy - 95.0)
+        s.spawn_prop(PROP_RBC, cx + 190.0, cy - 95.0)
+        s.spawn_prop(PROP_RBC, cx - 190.0, cy + 95.0)
+        s.spawn_prop(PROP_RBC, cx + 190.0, cy + 95.0)
+        s.spawn_prop(PROP_KEG, cx - 255.0, cy)
+        s.spawn_prop(PROP_KEG, cx + 255.0, cy)
+        if !r.cleared {
+            let bidx = s.spawn_enemy(ENEMY_DON_CLOT, cx + 140.0, cy - 20.0, s.scourge >= 5)
+            if bidx >= 0 && (s.collector_hunting || s.scourge >= MAX_SCOURGE) {
+                s.enemies[bidx.to_u64()].possessed = true
+                s.enemies[bidx.to_u64()].scourged = true
+                s.enemies[bidx.to_u64()].max_hp *= 1.15
+                s.enemies[bidx.to_u64()].hp = s.enemies[bidx.to_u64()].max_hp
+                s.collector_hunting = false
+                let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.95, 0.0)
+            }
+            s.doors_locked = true
+            s.boss_intro_t = 1.6
+            let _ = s.sound.push(CUE_DOOR_SLAM, 0.85 * s.settings.sfx_vol, 0.9, 0.0)
+        } else {
+            s.doors_locked = false
+        }
+    }
+
+    if s.collector_hunting && r.kind != ROOM_KIND_SHOP && r.kind != ROOM_KIND_BOSS {
+        s.spawn_enemy(ENEMY_COLLECTOR, cx, 110.0, true)
+        s.collector_active = true
+        let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.80 * s.settings.sfx_vol, 1.05, 0.0)
+    }
+
+    s.cam = gota.camera.Camera2D.new(px, py, cam2d_config())
+    s.toast_timer = 2.0
+    s.toast_kind = r.kind
+}

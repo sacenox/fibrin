@@ -1,0 +1,1488 @@
+namespace fibrin
+
+priv fn push_uv_sprite(
+    mut batch: gota.sprite.SpriteBatch,
+    uv: SpriteUv,
+    x: f32,
+    y: f32,
+    z_hop: f32,
+    h: f32,
+    flip_x: bool,
+    rot: f32,
+    pivot_x: f32,
+    pivot_y: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    flash: f32,
+    flags: u32,
+    sort_key: f32,
+) {
+    let w = h * uv.aspect
+    let u0 = if flip_x { uv.u1 } else { uv.u0 }
+    let u1 = if flip_x { uv.u0 } else { uv.u1 }
+    let _ = batch.push(gota.sprite.SpriteItem {
+        x
+        y
+        z_hop
+        w
+        h
+        rot
+        pivot_x
+        pivot_y
+        u0
+        v0: uv.v0
+        u1
+        v1: uv.v1
+        r
+        g
+        b
+        a
+        flash_mix: flash
+        tex_id: uv.tex
+        normal_tex_id: uv.norm
+        flags
+        sort_key
+    })
+}
+
+priv fn push_tile_uv(
+    mut batch: gota.sprite.SpriteBatch,
+    uv: SpriteUv,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rot: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    flags: u32,
+    sort_key: f32,
+) {
+    let _ = batch.push(gota.sprite.SpriteItem {
+        x
+        y
+        z_hop: 0.0
+        w
+        h
+        rot
+        pivot_x: 0.5
+        pivot_y: 0.5
+        u0: uv.u0
+        v0: uv.v0
+        u1: uv.u1
+        v1: uv.v1
+        r
+        g
+        b
+        a
+        flash_mix: 0.0
+        tex_id: uv.tex
+        normal_tex_id: uv.norm
+        flags
+        sort_key
+    })
+}
+
+priv fn ui_draw_uv(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    uv: SpriteUv,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+) {
+    let off = w.data_len.to_u32()
+    if w.push_ui_sprite(mut data, x, y, width, height, uv.u0, uv.v0, uv.u1, uv.v1, r, g, b, a) {
+        w.emit_ui_sprites(mut cmd, uv.tex.to_u32(), gota.render.UI_FLAG_NONE, 1, off)
+    }
+}
+
+priv fn ui_draw_parchment(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    border_px: f32,
+    tint: gota.ui.UiColor,
+) {
+    let _ = gota.ui.draw_nine_slice_rect(
+        mut w,
+        mut cmd,
+        mut data,
+        r,
+        TEX_VFX_UI.to_u32(),
+        UV_UI_PARCHMENT_9.u0,
+        UV_UI_PARCHMENT_9.v0,
+        UV_UI_PARCHMENT_9.u1,
+        UV_UI_PARCHMENT_9.v1,
+        border_px,
+        0.044,
+        0.044,
+        tint,
+    )
+}
+
+priv fn ui_draw_brass(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    border_px: f32,
+    tint: gota.ui.UiColor,
+) {
+    let _ = gota.ui.draw_nine_slice_rect(
+        mut w,
+        mut cmd,
+        mut data,
+        r,
+        TEX_VFX_UI.to_u32(),
+        UV_UI_BRASS_9.u0,
+        UV_UI_BRASS_9.v0,
+        UV_UI_BRASS_9.u1,
+        UV_UI_BRASS_9.v1,
+        border_px,
+        0.046,
+        0.046,
+        tint,
+    )
+}
+
+priv fn fmt_u32_into(mut buf: [u8], pos: u64, val: u32) -> u64 {
+    let digits = [0u8; 12]
+    let n: u64 = 0
+    let v = val
+    if v == 0 {
+        digits[0] = 48u8
+        n = 1
+    } else {
+        while v > 0 && n < 12 {
+            digits[n] = (48u32 + (v % 10)).to_u8()
+            v = v / 10
+            n += 1
+        }
+    }
+    let p = pos
+    let i = n
+    while i > 0 && p < buf.len() {
+        i -= 1
+        buf[p] = digits[i]
+        p += 1
+    }
+    p
+}
+
+priv fn fmt_str_into(mut buf: [u8], pos: u64, s: str) -> u64 {
+    let p = pos
+    for i in 0u64..s.len() {
+        if p >= buf.len() { break }
+        buf[p] = s.byte(i)
+        p += 1
+    }
+    p
+}
+
+priv fn ui_emit_text_centered(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    s: str,
+    size: f32,
+    col: gota.ui.UiColor,
+    shadow: bool,
+) {
+    let tw = gota.font.text_width_str(FONT_ATLAS, s, size)
+    let tx = r.x + (r.w - tw) * 0.5
+    let ty = FONT_ATLAS.text_y_centered(r.y, r.h, size)
+    let st = if shadow {
+        gota.font.TextStyle.with_shadow(size, col.r, col.g, col.b, col.a)
+    } else {
+        gota.font.TextStyle.plain(size, col.r, col.g, col.b, col.a)
+    }
+    let off = w.data_len.to_u32()
+    let q = gota.font.emit_text(FONT_ATLAS, mut w, mut data, s, tx, ty, st)
+    w.emit_ui_quads(mut cmd, TEX_FONT, q, off)
+}
+
+priv fn ui_emit_bytes_left(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    bytes: [u8],
+    count: u64,
+    size: f32,
+    col: gota.ui.UiColor,
+    shadow: bool,
+) {
+    let ty = FONT_ATLAS.text_y_centered(r.y, r.h, size)
+    let st = if shadow {
+        gota.font.TextStyle.with_shadow(size, col.r, col.g, col.b, col.a)
+    } else {
+        gota.font.TextStyle.plain(size, col.r, col.g, col.b, col.a)
+    }
+    let off = w.data_len.to_u32()
+    let q = gota.font.emit_text_bytes(FONT_ATLAS, mut w, mut data, bytes, count, r.x, ty, st)
+    w.emit_ui_quads(mut cmd, TEX_FONT, q, off)
+}
+
+priv fn ui_emit_bytes_right(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    bytes: [u8],
+    count: u64,
+    size: f32,
+    col: gota.ui.UiColor,
+    shadow: bool,
+) {
+    let tw = gota.font.text_width_bytes(FONT_ATLAS, bytes, count, size)
+    let tx = r.x + r.w - tw
+    let ty = FONT_ATLAS.text_y_centered(r.y, r.h, size)
+    let st = if shadow {
+        gota.font.TextStyle.with_shadow(size, col.r, col.g, col.b, col.a)
+    } else {
+        gota.font.TextStyle.plain(size, col.r, col.g, col.b, col.a)
+    }
+    let off = w.data_len.to_u32()
+    let q = gota.font.emit_text_bytes(FONT_ATLAS, mut w, mut data, bytes, count, tx, ty, st)
+    w.emit_ui_quads(mut cmd, TEX_FONT, q, off)
+}
+
+priv fn ui_emit_bytes_centered(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    bytes: [u8],
+    count: u64,
+    size: f32,
+    col: gota.ui.UiColor,
+    shadow: bool,
+) {
+    let tw = gota.font.text_width_bytes(FONT_ATLAS, bytes, count, size)
+    let tx = r.x + (r.w - tw) * 0.5
+    let ty = FONT_ATLAS.text_y_centered(r.y, r.h, size)
+    let st = if shadow {
+        gota.font.TextStyle.with_shadow(size, col.r, col.g, col.b, col.a)
+    } else {
+        gota.font.TextStyle.plain(size, col.r, col.g, col.b, col.a)
+    }
+    let off = w.data_len.to_u32()
+    let q = gota.font.emit_text_bytes(FONT_ATLAS, mut w, mut data, bytes, count, tx, ty, st)
+    w.emit_ui_quads(mut cmd, TEX_FONT, q, off)
+}
+
+pub fn vintage_theme() -> gota.ui.UiTheme {
+    gota.ui.UiTheme {
+        panel_bg: gota.ui.rgba(0.95, 0.89, 0.77, 0.96)
+        border: gota.ui.rgba(0.45, 0.28, 0.14, 1.0)
+        accent: gota.ui.rgba(0.76, 0.18, 0.20, 1.0)
+        button_idle: gota.ui.rgba(0.93, 0.85, 0.69, 0.98)
+        button_hover: gota.ui.rgba(0.98, 0.91, 0.74, 1.0)
+        button_active: gota.ui.rgba(0.82, 0.60, 0.28, 1.0)
+        text: gota.ui.rgba(0.20, 0.12, 0.08, 1.0)
+        text_muted: gota.ui.rgba(0.42, 0.27, 0.18, 0.95)
+        track_bg: gota.ui.rgba(0.28, 0.16, 0.12, 0.92)
+        toggle_on: gota.ui.rgba(0.24, 0.64, 0.42, 1.0)
+        toggle_off: gota.ui.rgba(0.48, 0.22, 0.20, 1.0)
+        border_px: 2.5
+    }
+}
+
+priv fn draw_vintage_button(
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    r: gota.ui.UiRect,
+    label: str,
+    font_size: f32,
+    ptr: gota.ui.UiPointer,
+    primary: bool,
+) -> gota.ui.ButtonResult {
+    let hovered = r.contains(ptr.x, ptr.y)
+    let held = hovered && ptr.down
+    let clicked = hovered && ptr.released
+    let tint = if held {
+        gota.ui.rgba(0.88, 0.76, 0.58, 1.0)
+    } else if hovered {
+        gota.ui.rgba(1.0, 0.97, 0.88, 1.0)
+    } else if primary {
+        gota.ui.rgba(0.99, 0.93, 0.78, 1.0)
+    } else {
+        gota.ui.rgba(0.95, 0.89, 0.77, 1.0)
+    }
+    ui_draw_parchment(mut w, mut cmd, mut data, r, 10.0, tint)
+    if hovered {
+        let off_b = w.data_len.to_u32()
+        let q: u32 = 0
+        let bt: f32 = 2.5
+        q += w.push_solid_quad(mut data, r.x, r.y, r.w, bt, 0.84, 0.20, 0.22, 0.95)
+        q += w.push_solid_quad(mut data, r.x, r.y + r.h - bt, r.w, bt, 0.84, 0.20, 0.22, 0.95)
+        q += w.push_solid_quad(mut data, r.x, r.y, bt, r.h, 0.84, 0.20, 0.22, 0.95)
+        q += w.push_solid_quad(mut data, r.x + r.w - bt, r.y, bt, r.h, 0.84, 0.20, 0.22, 0.95)
+        w.emit_ui_quads(mut cmd, TEX_FONT, q, off_b)
+    }
+    let ink = if primary { gota.ui.rgba(0.42, 0.10, 0.10, 1.0) } else { gota.ui.rgba(0.22, 0.13, 0.09, 1.0) }
+    ui_emit_text_centered(mut w, mut cmd, mut data, r, label, font_size, ink, false)
+    gota.ui.ButtonResult { hovered, held, clicked }
+}
+
+priv fn State.emit_world_2d(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    vp_w: f32,
+    vp_h: f32,
+) {
+    let aspect = if vp_h > 1.0 { vp_w / vp_h } else { 1.7777 }
+    let vh: f32 = 540.0
+    let vw = vh * aspect
+
+    w.emit_clear(mut cmd, mut data, 0.18, 0.07, 0.09, 1.0)
+    s.cam.emit(mut w, mut cmd, mut data, vw, vh)
+
+    let room = s.rooms[s.current_room.to_u64()]
+    let is_boss = room.kind == ROOM_KIND_BOSS
+    let grain: f32 = if s.settings.vintage_grain { 0.024 } else { 0.0 }
+    let vig: f32 = if is_boss || s.collector_active { 0.34 } else { 0.22 }
+    let chroma: f32 = if s.player.hit_flash > 0.05 { 2.4 } else { 0.0 }
+    if is_boss || s.collector_active {
+        w.emit_light2d_ambient(mut cmd, mut data, 0.98, 0.84, 0.80, 0.56, vig, grain, chroma)
+    } else if room.kind == ROOM_KIND_SHOP {
+        w.emit_light2d_ambient(mut cmd, mut data, 1.0, 0.94, 0.84, 0.68, 0.18, grain, chroma)
+    } else {
+        w.emit_light2d_ambient(mut cmd, mut data, 1.0, 0.91, 0.85, 0.64, vig, grain, chroma)
+    }
+
+    let lights = [gota.render.EMPTY_POINT_LIGHT_2D; 32]
+    let lc: u32 = 0
+    let flicker = 0.86 + 0.07 * gota.math.sinf(s.elapsed * 7.5)
+    let lantern_xs = [2.5 * TILE_SIZE, 16.5 * TILE_SIZE, 2.5 * TILE_SIZE, 16.5 * TILE_SIZE]
+    let lantern_ys = [1.05 * TILE_SIZE, 1.05 * TILE_SIZE, 11.8 * TILE_SIZE, 11.8 * TILE_SIZE]
+    for k in 0u64..4u64 {
+        lights[lc.to_u64()] = gota.render.PointLight2D {
+            x: lantern_xs[k]
+            y: lantern_ys[k]
+            z_height: 54.0
+            radius: 295.0
+            r: 1.0
+            g: 0.85
+            b: 0.52
+            intensity: flicker * (if is_boss { 0.95 } else { 0.82 })
+        }
+        lc += 1
+    }
+
+    lights[lc.to_u64()] = gota.render.PointLight2D {
+        x: s.player.body.x
+        y: s.player.body.y
+        z_height: 46.0
+        radius: 200.0
+        r: 1.0
+        g: 0.95
+        b: 0.85
+        intensity: 0.45
+    }
+    lc += 1
+
+    if s.muzzle_light_t > 0.0 && lc < 32 {
+        let m_int = gota.math.clampf(s.muzzle_light_t / 0.09, 0.0, 1.0) * 0.92
+        lights[lc.to_u64()] = gota.render.PointLight2D {
+            x: s.muzzle_light_x
+            y: s.muzzle_light_y
+            z_height: 44.0
+            radius: 190.0
+            r: 1.0
+            g: 0.84
+            b: 0.44
+            intensity: m_int
+        }
+        lc += 1
+    }
+
+    if s.blast_light_t > 0.0 && lc < 32 {
+        let b_int = gota.math.clampf(s.blast_light_t / 0.24, 0.0, 1.0) * 1.9
+        lights[lc.to_u64()] = gota.render.PointLight2D {
+            x: s.blast_light_x
+            y: s.blast_light_y
+            z_height: 48.0
+            radius: 340.0
+            r: 1.0
+            g: 0.55
+            b: 0.22
+            intensity: b_int
+        }
+        lc += 1
+    }
+
+    if room.kind == ROOM_KIND_SHOP && lc < 32 {
+        lights[lc.to_u64()] = gota.render.PointLight2D {
+            x: ROOM_PIXEL_W * 0.5 + 205.0
+            y: ROOM_PIXEL_H * 0.5 + 15.0
+            z_height: 40.0
+            radius: 210.0
+            r: 0.96
+            g: 0.16
+            b: 0.28
+            intensity: 1.05 + 0.18 * gota.math.sinf(s.elapsed * 5.0)
+        }
+        lc += 1
+    }
+
+    for i in 0u64..MAX_ENEMIES {
+        if lc >= 20 { break }
+        if !s.enemies[i].active { continue }
+        if s.enemies[i].kind == ENEMY_COLLECTOR || s.enemies[i].kind == ENEMY_DON_CLOT {
+            let is_col = s.enemies[i].kind == ENEMY_COLLECTOR
+            lights[lc.to_u64()] = gota.render.PointLight2D {
+                x: s.enemies[i].body.x
+                y: s.enemies[i].body.y
+                z_height: 46.0
+                radius: if is_col { 230.0 } else { 260.0 }
+                r: 0.98
+                g: if is_col { 0.14 } else { 0.26 }
+                b: if is_col { 0.34 } else { 0.22 }
+                intensity: if is_col { 1.18 } else { 0.88 }
+            }
+            lc += 1
+        }
+    }
+
+    for i in 0u64..MAX_BULLETS {
+        if lc >= 32 { break }
+        if !s.bullets[i].active { continue }
+        let bk = s.bullets[i].kind
+        let lr: f32 = if bk == BULLET_MARIGOLD { 1.0 } else if bk == BULLET_BUBBLE { 0.42 } else if bk == BULLET_CHERRY { 1.0 } else { 0.82 }
+        let lg: f32 = if bk == BULLET_MARIGOLD { 0.82 } else if bk == BULLET_BUBBLE { 0.92 } else if bk == BULLET_CHERRY { 0.28 } else { 0.18 }
+        let lb: f32 = if bk == BULLET_MARIGOLD { 0.28 } else if bk == BULLET_BUBBLE { 1.0 } else if bk == BULLET_CHERRY { 0.40 } else { 0.95 }
+        lights[lc.to_u64()] = gota.render.PointLight2D {
+            x: s.bullets[i].x
+            y: s.bullets[i].y
+            z_height: 22.0
+            radius: 105.0
+            r: lr
+            g: lg
+            b: lb
+            intensity: 0.62
+        }
+        lc += 1
+    }
+
+    w.emit_point_lights_2d(mut cmd, mut data, lights, lc)
+
+    s.batch.clear()
+
+    let floor_sk = gota.sprite.sort_key_layer_y(0, 0.0)
+    for ty in 0u32..ROOM_H {
+        let wy = (ty.to_f32() + 0.5) * TILE_SIZE
+        for tx in 0u32..ROOM_W {
+            let wx = (tx.to_f32() + 0.5) * TILE_SIZE
+            let tid = s.tilemap.get(tx.to_i32(), ty.to_i32())
+            let uv = if tid == 2 {
+                UV_TILE_FLOOR_1
+            } else if tid == 3 {
+                UV_TILE_FLOOR_2
+            } else if tid == 4 {
+                UV_TILE_PLASMA_PUDDLE
+            } else if tid == 8 {
+                UV_TILE_CHASM
+            } else {
+                UV_TILE_FLOOR_0
+            }
+            let frot: f32 = if tid <= 3 {
+                let q = ((tx * 31u32) ^ (ty * 17u32)) % 4
+                q.to_f32() * (gota.math.PI * 0.5)
+            } else {
+                0.0
+            }
+            push_tile_uv(mut s.batch, uv, wx, wy, TILE_SIZE + 1.0, TILE_SIZE + 1.0, frot, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
+        }
+    }
+
+    let sigil_sk = gota.sprite.sort_key_layer_y(1, -10.0)
+    if room.kind == ROOM_KIND_BOSS || room.kind == ROOM_KIND_TREASURE || room.kind == ROOM_KIND_SHRINE || room.kind == ROOM_KIND_SHOP {
+        push_uv_sprite(mut s.batch, UV_DECOR_SIGIL, ROOM_PIXEL_W * 0.5, ROOM_PIXEL_H * 0.5 + 8.0, 0.0, 118.0, false, 0.0, 0.5, 0.5, 1.0, 0.94, 0.85, 0.68, 0.0, gota.sprite.SPRITE_FLAG_NONE, sigil_sk)
+    }
+    s.decals.emit(mut s.batch, gota.sprite.sort_key_layer_y(1, 0.0))
+
+    let wall_sk = gota.sprite.sort_key_layer_y(2, 0.0)
+    for tx in 1u32..(ROOM_W - 1) {
+        let wx = (tx.to_f32() + 0.5) * TILE_SIZE
+        push_tile_uv(mut s.batch, UV_TILE_WALL_H, wx, 0.5 * TILE_SIZE, TILE_SIZE + 2.0, TILE_SIZE * 1.15, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
+        push_tile_uv(mut s.batch, UV_TILE_WALL_H, wx, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE + 2.0, TILE_SIZE * 1.15, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, gota.sprite.sort_key_layer_y(2, ROOM_PIXEL_H))
+    }
+    for ty in 1u32..(ROOM_H - 1) {
+        let wy = (ty.to_f32() + 0.5) * TILE_SIZE
+        push_tile_uv(mut s.batch, UV_TILE_WALL_V, 0.5 * TILE_SIZE, wy, TILE_SIZE * 1.15, TILE_SIZE + 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
+        push_tile_uv(mut s.batch, UV_TILE_WALL_V, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, wy, TILE_SIZE * 1.15, TILE_SIZE + 2.0, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk)
+    }
+    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, 0.5 * TILE_SIZE, 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, 0.0, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
+    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, gota.math.PI * 0.5, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
+    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, (ROOM_W - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, gota.math.PI, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
+    push_tile_uv(mut s.batch, UV_TILE_WALL_CORNER, 0.5 * TILE_SIZE, (ROOM_H - 1).to_f32() * TILE_SIZE + 0.5 * TILE_SIZE, TILE_SIZE * 1.2, TILE_SIZE * 1.2, -gota.math.PI * 0.5, 1.0, 1.0, 1.0, 1.0, gota.sprite.SPRITE_FLAG_NONE, wall_sk + 1.0)
+
+    let decor_sk = gota.sprite.sort_key_layer_y(2, 40.0)
+    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 5.0 * TILE_SIZE, 0.85 * TILE_SIZE, 0.0, 62.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_PIPE, 14.0 * TILE_SIZE, 0.85 * TILE_SIZE, 0.0, 62.0, true, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 6.7 * TILE_SIZE, 0.90 * TILE_SIZE, 0.0, 46.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+    push_uv_sprite(mut s.batch, UV_DECOR_GAUGE, 12.3 * TILE_SIZE, 0.90 * TILE_SIZE, 0.0, 46.0, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, decor_sk)
+
+    for k in 0u64..4u64 {
+        let lsk = gota.sprite.sort_key_layer_y(2, lantern_ys[k] + 20.0)
+        push_uv_sprite(mut s.batch, UV_DECOR_LANTERN, lantern_xs[k], lantern_ys[k], 0.0, 48.0, false, 0.0, 0.5, 0.5, 1.0, 0.98, 0.88, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, lsk)
+    }
+
+    for d in 0u32..4u32 {
+        let nb = room.doors[d.to_u64()]
+        if nb < 0 { continue }
+        let nb_room = s.rooms[nb.to_u64()]
+        let (dx, dy) = door_world_pos(d)
+        let door_uv = if s.doors_locked || nb_room.collapsed {
+            UV_DOOR_LOCKED
+        } else if nb_room.kind == ROOM_KIND_BOSS {
+            UV_DOOR_BOSS
+        } else if nb_room.kind == ROOM_KIND_TREASURE || nb_room.kind == ROOM_KIND_SHOP {
+            UV_DOOR_TREASURE
+        } else {
+            UV_DOOR_OPEN
+        }
+        let rot: f32 = if d == DIR_N { 0.0 } else if d == DIR_E { gota.math.PI * 0.5 } else if d == DIR_S { gota.math.PI } else { -gota.math.PI * 0.5 }
+        let dsk = gota.sprite.sort_key_layer_y(2, dy + 24.0)
+        push_uv_sprite(mut s.batch, door_uv, dx, dy, 0.0, 72.0, false, rot, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_NONE, dsk)
+    }
+
+    for i in 0u64..MAX_CASINGS {
+        if !s.casings[i].active { continue }
+        let c = s.casings[i]
+        push_uv_sprite(mut s.batch, UV_VFX_SHELL_SPARK, c.x, c.y, c.z_hop, 15.0, false, c.rot, 0.5, 0.5, 1.0, 0.92, 0.55, 0.92, 0.0, gota.sprite.SPRITE_FLAG_NONE, gota.sprite.sort_key_layer_y(3, c.y - 12.0))
+    }
+
+    for i in 0u64..MAX_PROPS {
+        if !s.props[i].active { continue }
+        let p = s.props[i]
+        let uv = if p.kind == PROP_RBC {
+            UV_PROP_RBC_CUSHION
+        } else if p.kind == PROP_CRATE {
+            UV_PROP_PLASMA_CRATE
+        } else if p.kind == PROP_KEG {
+            UV_PROP_NITRO_KEG
+        } else if p.kind == PROP_PEDESTAL {
+            UV_PROP_SCOURGE_PEDESTAL
+        } else if p.kind == PROP_SHRINE {
+            UV_PROP_DICE_SHRINE
+        } else {
+            UV_NPC_SHOPKEEPER
+        }
+        let base_h: f32 = if p.kind == PROP_RBC {
+            34.0
+        } else if p.kind == PROP_CRATE {
+            50.0
+        } else if p.kind == PROP_KEG {
+            54.0
+        } else if p.kind == PROP_SHOPKEEPER {
+            76.0
+        } else {
+            64.0
+        }
+        let bscale = 1.0 + p.bounce * 0.22 * gota.math.sinf(p.bounce * 18.0)
+        let pulse = if p.kind == PROP_KEG && p.lit { 0.35 + 0.35 * gota.math.sinf(s.elapsed * 32.0) } else { p.hit_flash * 4.0 }
+        let r_col: f32 = if p.kind == PROP_KEG && p.lit { 1.0 } else { 1.0 }
+        let g_col: f32 = if p.kind == PROP_KEG && p.lit { 0.65 } else { 1.0 }
+        let b_col: f32 = if p.kind == PROP_KEG && p.lit { 0.55 } else { 1.0 }
+        push_uv_sprite(
+            mut s.batch,
+            uv,
+            p.x,
+            p.y,
+            0.0,
+            base_h * bscale,
+            false,
+            0.0,
+            0.5,
+            0.80,
+            r_col,
+            g_col,
+            b_col,
+            1.0,
+            gota.math.clampf(pulse, 0.0, 1.0),
+            gota.sprite.SPRITE_FLAG_SHADOW,
+            gota.sprite.sort_key_layer_y(3, p.y),
+        )
+        if p.kind == PROP_PEDESTAL && !p.taken {
+            let bob = 28.0 + gota.math.sinf(s.elapsed * 4.0) * 5.0
+            push_uv_sprite(mut s.batch, UV_WPN_TOMMY, p.x, p.y - 12.0, bob, 22.0, false, gota.math.sinf(s.elapsed * 2.5) * 0.12, 0.5, 0.5, 1.0, 0.96, 0.72, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, gota.sprite.sort_key_layer_y(3, p.y + 4.0))
+        }
+    }
+
+    if room.kind == ROOM_KIND_SHOP {
+        for i in 0u64..MAX_SHOP_ITEMS {
+            let of = s.shop_offers[i]
+            if !of.active { continue }
+            let ped_r: f32 = if of.is_scourge_deal { 1.0 } else { 1.0 }
+            let ped_g: f32 = if of.is_scourge_deal { 0.45 } else { 0.96 }
+            let ped_b: f32 = if of.is_scourge_deal { 0.50 } else { 0.90 }
+            push_uv_sprite(mut s.batch, UV_PROP_SCOURGE_PEDESTAL, of.x, of.y + 10.0, 0.0, 44.0, false, 0.0, 0.5, 0.75, ped_r, ped_g, ped_b, 1.0, 0.0, gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(3, of.y))
+            if !of.sold {
+                let bob = 20.0 + gota.math.sinf(s.elapsed * 4.2 + i.to_f32()) * 4.0
+                let iuv = if of.is_scourge_deal {
+                    UV_BULLET_SCOURGE
+                } else if of.kind == 0 {
+                    UV_ITEM_HEART_FULL
+                } else if of.kind == 1 {
+                    UV_UI_BOMB_ICON
+                } else {
+                    UV_WPN_TOMMY
+                }
+                let ih: f32 = if of.kind == 2 { 22.0 } else { 32.0 }
+                push_uv_sprite(mut s.batch, iuv, of.x, of.y - 6.0, bob, ih, false, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, gota.sprite.sort_key_layer_y(3, of.y + 4.0))
+            }
+        }
+    }
+
+    for i in 0u64..MAX_PICKUPS {
+        if !s.pickups[i].active { continue }
+        let pk = s.pickups[i]
+        let uv = if pk.kind == PICKUP_HEART_FULL {
+            UV_ITEM_HEART_FULL
+        } else if pk.kind == PICKUP_HEART_HALF {
+            UV_ITEM_HEART_HALF
+        } else if pk.kind == PICKUP_KEY {
+            UV_ITEM_KEY
+        } else if pk.kind == PICKUP_BOMB {
+            UV_UI_BOMB_ICON
+        } else {
+            UV_ITEM_COIN
+        }
+        let bob = pk.z_hop + 4.0 + gota.math.sinf(s.elapsed * 5.0 + i.to_f32()) * 3.0
+        push_uv_sprite(mut s.batch, uv, pk.x, pk.y, bob, 26.0, false, 0.0, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0, 0.0, gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(3, pk.y))
+    }
+
+    for i in 0u64..MAX_ENEMIES {
+        if !s.enemies[i].active { continue }
+        let e = s.enemies[i]
+        let firing = e.telegraph > 0.0 || e.burst_left > 0 || e.z_hop > 4.0
+        let uv = if e.kind == ENEMY_GERM {
+            if firing { UV_GERM_FIRE } else { UV_GERM_IDLE }
+        } else if e.kind == ENEMY_OCTOPUS {
+            if firing { UV_OCTOPUS_FIRE } else { UV_OCTOPUS_IDLE }
+        } else if e.kind == ENEMY_THUG {
+            if firing { UV_THUG_BOMB } else { UV_THUG_IDLE }
+        } else if e.kind == ENEMY_PHONOGRAPH {
+            if firing { UV_PHONOGRAPH_FIRE } else { UV_PHONOGRAPH_IDLE }
+        } else if e.kind == ENEMY_DON_CLOT {
+            if firing || e.phase >= 1 { UV_DON_CLOT_SLAM } else { UV_DON_CLOT_IDLE }
+        } else {
+            if gota.math.sinf(e.anim_t * 4.5) > 0.25 { UV_COLLECTOR_LUNGE } else { UV_COLLECTOR_IDLE }
+        }
+        let base_h: f32 = if e.kind == ENEMY_DON_CLOT {
+            106.0
+        } else if e.kind == ENEMY_COLLECTOR {
+            88.0
+        } else if e.kind == ENEMY_THUG {
+            66.0
+        } else {
+            58.0
+        }
+        let hop_bob = if e.kind == ENEMY_PHONOGRAPH { 0.0 } else { gota.math.absf(gota.math.sinf(e.anim_t * 7.0)) * 4.0 }
+        let sq = e.squash
+        let h_eff = base_h * (1.0 - sq * 0.22)
+        let w_eff = (base_h * uv.aspect) * (1.0 + sq * 0.26)
+        let flip = e.facing > 0.0
+        let u0 = if flip { uv.u1 } else { uv.u0 }
+        let u1 = if flip { uv.u0 } else { uv.u1 }
+        let tr: f32 = if e.possessed || e.phase >= 1 { 1.0 } else if e.scourged { 0.92 } else { 1.0 }
+        let tg: f32 = if e.possessed { 0.58 } else if e.phase >= 1 { 0.72 } else if e.scourged { 0.62 } else { 1.0 }
+        let tb: f32 = if e.possessed { 0.76 } else if e.phase >= 1 { 0.70 } else if e.scourged { 0.95 } else { 1.0 }
+        let fl = gota.math.clampf(e.hit_flash * 6.5 + (if e.telegraph > 0.0 { 0.25 } else { 0.0 }), 0.0, 1.0)
+        let flags = if e.kind == ENEMY_COLLECTOR { gota.sprite.SPRITE_FLAG_EMISSIVE | gota.sprite.SPRITE_FLAG_SHADOW } else { gota.sprite.SPRITE_FLAG_SHADOW }
+        s.batch.push(gota.sprite.SpriteItem {
+            x: e.body.x
+            y: e.body.y
+            z_hop: e.z_hop + hop_bob
+            w: w_eff
+            h: h_eff
+            rot: 0.0
+            pivot_x: 0.5
+            pivot_y: 0.85
+            u0
+            v0: uv.v0
+            u1
+            v1: uv.v1
+            r: tr
+            g: tg
+            b: tb
+            a: if e.kind == ENEMY_COLLECTOR { 0.92 } else { 1.0 }
+            flash_mix: fl
+            tex_id: uv.tex
+            normal_tex_id: uv.norm
+            flags
+            sort_key: gota.sprite.sort_key_layer_y(3, e.body.y)
+        })
+    }
+
+    if s.mode != MODE_TITLE {
+        let p = s.player
+        let rolling = p.dodge_timer > 0.0
+        let run_phase = gota.math.floorf(p.run_anim).to_u32() % 2
+        let p_uv = if rolling {
+            UV_SHERIFF_ROLL
+        } else if p.run_anim > 0.05 {
+            if run_phase == 0 { UV_SHERIFF_RUN_A } else { UV_SHERIFF_RUN_B }
+        } else {
+            UV_SHERIFF_IDLE
+        }
+        let ph: f32 = 58.0
+        let sq = p.squash
+        let p_h = ph * (1.0 - sq * 0.18)
+        let p_w = (ph * p_uv.aspect) * (1.0 + sq * 0.22)
+        let flip = p.facing < 0.0
+        let u0 = if flip { p_uv.u1 } else { p_uv.u0 }
+        let u1 = if flip { p_uv.u0 } else { p_uv.u1 }
+        let blink_a: f32 = if p.hurt_invuln > 0.0 && ((gota.math.floorf(s.elapsed * 24.0).to_u32() % 2) == 0) { 0.55 } else { 1.0 }
+        let p_rot: f32 = if rolling {
+            let frac = 1.0 - gota.math.clampf(p.dodge_timer / DODGE_IFRAME_SEC, 0.0, 1.0)
+            frac * gota.math.TAU * (if p.dodge_dir_x >= 0.0 { 1.0 } else { -1.0 })
+        } else {
+            0.0
+        }
+        let bob = if !rolling && p.run_anim > 0.05 { gota.math.absf(gota.math.sinf(p.run_anim * 3.14)) * 5.0 } else { 0.0 }
+
+        s.batch.push(gota.sprite.SpriteItem {
+            x: p.body.x
+            y: p.body.y
+            z_hop: p.z_hop + bob
+            w: p_w
+            h: p_h
+            rot: p_rot
+            pivot_x: 0.5
+            pivot_y: 0.85
+            u0
+            v0: p_uv.v0
+            u1
+            v1: p_uv.v1
+            r: 1.0
+            g: 1.0
+            b: 1.0
+            a: blink_a
+            flash_mix: gota.math.clampf(p.hit_flash * 5.0, 0.0, 1.0)
+            tex_id: p_uv.tex
+            normal_tex_id: p_uv.norm
+            flags: gota.sprite.SPRITE_FLAG_SHADOW
+            sort_key: gota.sprite.sort_key_layer_y(3, p.body.y)
+        })
+
+        if !rolling {
+            let w_uv = weapon_uv(p.primary_wpn)
+            let ca = gota.math.cosf(p.aim_angle)
+            let sa = gota.math.sinf(p.aim_angle)
+            let kick = p.recoil_kick * 8.0
+            let wx = p.body.x + ca * (18.0 - kick)
+            let wy = p.body.y - 12.0 + sa * (18.0 - kick)
+            let wh: f32 = if p.primary_wpn == WPN_MALLET { 36.0 } else { 20.0 }
+            let ww = wh * w_uv.aspect
+            let w_rot = p.aim_angle + (if p.mallet_swing_t > 0.0 { (p.mallet_swing_t / 0.18 - 0.5) * 2.1 } else { 0.0 })
+            let v0 = if flip { w_uv.v1 } else { w_uv.v0 }
+            let v1 = if flip { w_uv.v0 } else { w_uv.v1 }
+            s.batch.push(gota.sprite.SpriteItem {
+                x: wx
+                y: wy
+                z_hop: p.z_hop + bob
+                w: ww
+                h: wh
+                rot: w_rot
+                pivot_x: 0.25
+                pivot_y: 0.5
+                u0: w_uv.u0
+                v0
+                u1: w_uv.u1
+                v1
+                r: 1.0
+                g: 1.0
+                b: 1.0
+                a: blink_a
+                flash_mix: 0.0
+                tex_id: w_uv.tex
+                normal_tex_id: w_uv.norm
+                flags: gota.sprite.SPRITE_FLAG_NONE
+                sort_key: gota.sprite.sort_key_layer_y(3, p.body.y + 6.0)
+            })
+        }
+    }
+
+    for i in 0u64..MAX_BOMBS {
+        if !s.bombs[i].active { continue }
+        let bm = s.bombs[i]
+        let fl = if bm.fuse < 0.35 && ((gota.math.floorf(s.elapsed * 26.0).to_u32() % 2) == 0) { 0.85 } else { 0.0 }
+        push_uv_sprite(mut s.batch, UV_UI_BOMB_ICON, bm.x, bm.y, bm.z_hop, 30.0, false, bm.fuse * 4.0, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0, fl, gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(4, bm.y))
+    }
+
+    for i in 0u64..MAX_BULLETS {
+        if !s.bullets[i].active { continue }
+        let b = s.bullets[i]
+        let buv = if b.kind == BULLET_MARIGOLD {
+            UV_BULLET_MARIGOLD
+        } else if b.kind == BULLET_BUBBLE {
+            UV_BULLET_BUBBLE
+        } else if b.kind == BULLET_CHERRY {
+            UV_BULLET_CHERRY
+        } else {
+            UV_BULLET_SCOURGE
+        }
+        let bh: f32 = if b.kind == BULLET_MARIGOLD { 17.0 } else if b.kind == BULLET_SCOURGE { 24.0 } else { 20.0 }
+        let b_rot = if b.kind == BULLET_MARIGOLD { b.rot } else { 0.0 }
+        let gr: f32 = if b.reflected { 0.65 } else { 1.0 }
+        let gg: f32 = if b.reflected { 1.0 } else { 1.0 }
+        let gb: f32 = if b.reflected { 0.62 } else { 1.0 }
+        push_uv_sprite(mut s.batch, buv, b.x, b.y, 12.0, bh, false, b_rot, 0.5, 0.5, gr, gg, gb, 1.0, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE | gota.sprite.SPRITE_FLAG_SHADOW, gota.sprite.sort_key_layer_y(4, b.y + 4.0))
+    }
+
+    for i in 0u64..MAX_VFX {
+        if !s.vfx[i].active { continue }
+        let v = s.vfx[i]
+        let t = gota.math.clampf(v.age / gota.math.maxf(v.max_age, 0.01), 0.0, 1.0)
+        let alpha = 1.0 - t * t
+        let vuv = if v.kind == VFX_POP {
+            UV_VFX_POP
+        } else if v.kind == VFX_MUZZLE {
+            UV_VFX_MUZZLE
+        } else if v.kind == VFX_DUST {
+            UV_VFX_DUST_RING
+        } else {
+            UV_VFX_SHELL_SPARK
+        }
+        let base_h: f32 = if v.kind == VFX_POP {
+            62.0 * (0.75 + 0.45 * gota.math.sinf(t * gota.math.PI))
+        } else if v.kind == VFX_DUST {
+            48.0 * (0.70 + 0.75 * t)
+        } else if v.kind == VFX_MALLET_ARC {
+            58.0 * (0.85 + 0.35 * t)
+        } else {
+            40.0 * (1.0 - 0.35 * t)
+        }
+        push_uv_sprite(mut s.batch, vuv, v.x, v.y, 16.0, base_h * v.scale, false, v.rot, 0.5, 0.5, v.r, v.g, v.b, alpha, 0.0, gota.sprite.SPRITE_FLAG_EMISSIVE, gota.sprite.sort_key_layer_y(4, v.y + 60.0))
+    }
+
+    let _ = s.batch.flush(mut w, mut cmd, mut data)
+}
+
+priv fn State.emit_hud(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    vp_w: f32,
+    vp_h: f32,
+    sc: f32,
+) {
+    let margin = 16.0 * sc
+    let pad = 8.0 * sc
+
+    let port_sz = 82.0 * sc
+    let port_r = gota.ui.rect(margin, margin, port_sz, port_sz)
+    ui_draw_brass(mut w, mut cmd, mut data, port_r, 8.0 * sc, gota.ui.rgba(1.0, 0.98, 0.94, 1.0))
+    let port_in = port_r.inset(5.0 * sc)
+    ui_draw_uv(mut w, mut cmd, mut data, UV_UI_SHERIFF_PORTRAIT, port_in.x, port_in.y, port_in.w, port_in.h, 1.0, 1.0, 1.0, 1.0)
+
+    let hx0 = port_r.x + port_r.w + 10.0 * sc
+    let heart_h = 26.0 * sc
+    let heart_w = heart_h * UV_ITEM_HEART_FULL.aspect
+    let max_hearts = s.player.max_hearts_half / 2
+    for i in 0u32..max_hearts {
+        let hx = hx0 + i.to_f32() * (heart_w + 3.0 * sc)
+        let rem = if s.player.hearts_half > i * 2 { s.player.hearts_half - i * 2 } else { 0 }
+        if rem >= 2 {
+            ui_draw_uv(mut w, mut cmd, mut data, UV_ITEM_HEART_FULL, hx, margin + 2.0 * sc, heart_w, heart_h, 1.0, 1.0, 1.0, 1.0)
+        } else if rem == 1 {
+            ui_draw_uv(mut w, mut cmd, mut data, UV_ITEM_HEART_HALF, hx, margin + 2.0 * sc, heart_w, heart_h, 1.0, 1.0, 1.0, 1.0)
+        } else {
+            ui_draw_uv(mut w, mut cmd, mut data, UV_ITEM_HEART_FULL, hx, margin + 2.0 * sc, heart_w, heart_h, 0.28, 0.16, 0.18, 0.55)
+        }
+    }
+
+    let sc_y = margin + heart_h + 7.0 * sc
+    let sc_bar_r = gota.ui.rect(hx0 + 24.0 * sc, sc_y, 186.0 * sc, 21.0 * sc)
+    ui_draw_uv(mut w, mut cmd, mut data, UV_BULLET_SCOURGE, hx0 - 2.0 * sc, sc_y - 3.0 * sc, 24.0 * sc, 26.0 * sc, 1.0, 1.0, 1.0, 1.0)
+    let sc_ratio = s.scourge.to_f32() / MAX_SCOURGE.to_f32()
+    gota.ui.draw_segmented_bar(
+        mut w,
+        mut cmd,
+        mut data,
+        sc_bar_r,
+        sc_ratio,
+        5,
+        gota.ui.rgba(0.76, 0.18, 0.58, 1.0),
+        gota.ui.rgba(0.18, 0.08, 0.14, 0.94),
+        gota.ui.rgba(0.84, 0.64, 0.30, 0.72),
+    )
+    let sc_buf = [0u8; 32]
+    let sn = fmt_str_into(mut sc_buf, 0, "SCOURGE ")
+    sn = fmt_u32_into(mut sc_buf, sn, s.scourge)
+    sn = fmt_str_into(mut sc_buf, sn, "/10")
+    ui_emit_bytes_centered(mut w, mut cmd, mut data, sc_bar_r, sc_buf, sn, 12.0 * sc, gota.ui.rgba(1.0, 0.96, 0.88, 1.0), true)
+
+    let cnt_y = sc_y + 25.0 * sc
+    let cnt_r = gota.ui.rect(hx0, cnt_y, 212.0 * sc, 24.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, cnt_r, 6.0 * sc, gota.ui.rgba(0.96, 0.90, 0.78, 0.94))
+    let ico_sz = 17.0 * sc
+    let iy = cnt_r.y + (cnt_r.h - ico_sz) * 0.5
+    let ink = gota.ui.rgba(0.22, 0.12, 0.08, 1.0)
+
+    ui_draw_uv(mut w, mut cmd, mut data, UV_ITEM_KEY, cnt_r.x + 8.0 * sc, iy, ico_sz * UV_ITEM_KEY.aspect, ico_sz, 1.0, 1.0, 1.0, 1.0)
+    let kb = [0u8; 16]
+    let kn = fmt_u32_into(mut kb, 0, s.player.keys)
+    ui_emit_bytes_left(mut w, mut cmd, mut data, gota.ui.rect(cnt_r.x + 28.0 * sc, cnt_r.y, 32.0 * sc, cnt_r.h), kb, kn, 14.0 * sc, ink, false)
+
+    ui_draw_uv(mut w, mut cmd, mut data, UV_UI_BOMB_ICON, cnt_r.x + 64.0 * sc, iy, ico_sz * UV_UI_BOMB_ICON.aspect, ico_sz, 1.0, 1.0, 1.0, 1.0)
+    let bb = [0u8; 16]
+    let bn = fmt_u32_into(mut bb, 0, s.player.bombs)
+    ui_emit_bytes_left(mut w, mut cmd, mut data, gota.ui.rect(cnt_r.x + 86.0 * sc, cnt_r.y, 32.0 * sc, cnt_r.h), bb, bn, 14.0 * sc, ink, false)
+
+    ui_draw_uv(mut w, mut cmd, mut data, UV_ITEM_COIN, cnt_r.x + 124.0 * sc, iy, ico_sz * UV_ITEM_COIN.aspect, ico_sz, 1.0, 1.0, 1.0, 1.0)
+    let cb = [0u8; 16]
+    let cn = fmt_u32_into(mut cb, 0, s.player.coins)
+    ui_emit_bytes_left(mut w, mut cmd, mut data, gota.ui.rect(cnt_r.x + 146.0 * sc, cnt_r.y, 58.0 * sc, cnt_r.h), cb, cn, 14.0 * sc, ink, false)
+
+    let score_r = gota.ui.rect(margin, port_r.y + port_r.h + 8.0 * sc, 180.0 * sc, 24.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, score_r, 6.0 * sc, gota.ui.rgba(0.95, 0.89, 0.77, 0.92))
+    let sb = [0u8; 32]
+    let sbn = fmt_str_into(mut sb, 0, "SCORE ")
+    sbn = fmt_u32_into(mut sb, sbn, if s.score > 0 { s.score.to_u32() } else { 0u32 })
+    ui_emit_bytes_centered(mut w, mut cmd, mut data, score_r, sb, sbn, 13.5 * sc, ink, false)
+
+    let boss_active = false
+    let boss_hp: f32 = 0.0
+    let boss_max: f32 = 1.0
+    let boss_enraged = false
+    let boss_poss = false
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_DON_CLOT {
+            boss_active = true
+            boss_hp = s.enemies[i].hp
+            boss_max = s.enemies[i].max_hp
+            boss_enraged = s.enemies[i].phase >= 1
+            boss_poss = s.enemies[i].possessed
+            break
+        }
+    }
+    if boss_active {
+        let bw = 420.0 * sc
+        let bh = 54.0 * sc
+        let br = gota.ui.rect((vp_w - bw) * 0.5, margin, bw, bh)
+        ui_draw_brass(mut w, mut cmd, mut data, br, 8.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+        let bin = br.inset_xy(12.0 * sc, 7.0 * sc)
+        let (title_r, bar_r) = bin.split_top(20.0 * sc, 4.0 * sc)
+        let title_txt = if boss_poss {
+            "DON CLOT - POSSESSED"
+        } else if boss_enraged {
+            "DON CLOT - ENRAGED"
+        } else {
+            "DON CLOT - ATRIUM KINGPIN"
+        }
+        ui_emit_text_centered(mut w, mut cmd, mut data, title_r, title_txt, 14.0 * sc, gota.ui.rgba(0.99, 0.94, 0.82, 1.0), true)
+        let fill = if boss_enraged { gota.ui.rgba(0.96, 0.24, 0.18, 1.0) } else { gota.ui.rgba(0.84, 0.16, 0.22, 1.0) }
+        gota.ui.draw_segmented_bar(mut w, mut cmd, mut data, bar_r, boss_hp / gota.math.maxf(boss_max, 1.0), 4, fill, gota.ui.rgba(0.16, 0.06, 0.08, 0.95), gota.ui.rgba(0.86, 0.66, 0.30, 1.0))
+    } else if s.collector_warning > 0.0 || s.collector_active {
+        let tw = 340.0 * sc
+        let tr = gota.ui.rect((vp_w - tw) * 0.5, margin, tw, 44.0 * sc)
+        let msg = if s.collector_active { "THE COLLECTOR HUNTS YOU!" } else { "THE SCOURGE COLLECTOR AWAKENS!" }
+        gota.ui.draw_banner_toast(mut w, mut cmd, mut data, FONT_ATLAS, tr, msg, "REACH THE SHOP OR BOSS CHAMBER", 14.5 * sc, 0.96, vintage_theme())
+    } else if s.toast_timer > 0.0 {
+        let tw = 310.0 * sc
+        let tr = gota.ui.rect((vp_w - tw) * 0.5, margin, tw, 46.0 * sc)
+        let a = gota.math.clampf(s.toast_timer * 1.4, 0.0, 1.0)
+        gota.ui.draw_banner_toast(mut w, mut cmd, mut data, FONT_ATLAS, tr, room_kind_title(s.toast_kind), "FLOOR 1 - BLOODSTREAM", 15.0 * sc, a, vintage_theme())
+    }
+
+    let map_w = 156.0 * sc
+    let map_h = 134.0 * sc
+    let map_card = gota.ui.rect(vp_w - margin - map_w, margin, map_w, map_h)
+    ui_draw_parchment(mut w, mut cmd, mut data, map_card, 10.0 * sc, gota.ui.rgba(0.97, 0.91, 0.80, 0.95))
+    let map_in = map_card.inset_xy(12.0 * sc, 10.0 * sc)
+    let (map_hdr, map_body) = map_in.split_top(18.0 * sc, 6.0 * sc)
+    ui_emit_text_centered(mut w, mut cmd, mut data, map_hdr, "01 ATRIUM", 12.5 * sc, ink, false)
+
+    let cells = [gota.ui.ROOM_HIDDEN; 25]
+    for i in 0u32..s.room_count {
+        let rn = s.rooms[i.to_u64()]
+        if !rn.active { continue }
+        let show = rn.visited
+        let adj = false
+        for d in 0u32..4u32 {
+            let nb = rn.doors[d.to_u64()]
+            if nb >= 0 && s.rooms[nb.to_u64()].visited {
+                adj = true
+                break
+            }
+        }
+        if !show && !adj { continue }
+        let idx = (rn.gy * FLOOR_COLS + rn.gx).to_u64()
+        if idx >= 25 { continue }
+        if i == s.current_room {
+            cells[idx] = gota.ui.ROOM_CURRENT
+        } else if rn.kind == ROOM_KIND_BOSS {
+            cells[idx] = gota.ui.ROOM_BOSS
+        } else if rn.kind == ROOM_KIND_SHOP {
+            cells[idx] = gota.ui.ROOM_SHOP
+        } else if rn.kind == ROOM_KIND_TREASURE {
+            cells[idx] = gota.ui.ROOM_TREASURE
+        } else {
+            cells[idx] = gota.ui.ROOM_SEEN
+        }
+    }
+    gota.ui.draw_minimap_grid(mut w, mut cmd, mut data, map_body, cells, FLOOR_COLS, FLOOR_ROWS, 3.0 * sc)
+
+    let med_sz = 68.0 * sc
+    let dash_r = gota.ui.rect(margin, vp_h - margin - med_sz, med_sz, med_sz)
+    ui_draw_brass(mut w, mut cmd, mut data, dash_r, 7.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+    let dash_in = dash_r.inset(6.0 * sc)
+    let (dash_lbl, dash_ico) = dash_in.split_bottom(16.0 * sc, 2.0 * sc)
+    let dash_ready = s.player.dodge_timer <= 0.0 && s.player.dodge_recovery <= 0.0
+    let dr_tint: f32 = if dash_ready { 1.0 } else { 0.45 }
+    let d_h = gota.math.minf(dash_ico.h - 4.0 * sc, (dash_ico.w - 6.0 * sc) / UV_VFX_DUST_RING.aspect)
+    let d_w = d_h * UV_VFX_DUST_RING.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, UV_VFX_DUST_RING, dash_ico.x + (dash_ico.w - d_w) * 0.5, dash_ico.y + (dash_ico.h - d_h) * 0.5, d_w, d_h, dr_tint, dr_tint, dr_tint, 1.0)
+    ui_emit_text_centered(mut w, mut cmd, mut data, dash_lbl, "DASH", 11.0 * sc, gota.ui.rgba(0.98, 0.94, 0.84, 1.0), true)
+
+    let bomb_r = gota.ui.rect(dash_r.x + dash_r.w + pad, vp_h - margin - med_sz, med_sz, med_sz)
+    ui_draw_brass(mut w, mut cmd, mut data, bomb_r, 7.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+    let bomb_in = bomb_r.inset(6.0 * sc)
+    let (bomb_lbl, bomb_ico) = bomb_in.split_bottom(16.0 * sc, 2.0 * sc)
+    let b_tint: f32 = if s.player.bombs > 0 { 1.0 } else { 0.45 }
+    let b_h = gota.math.minf(bomb_ico.h - 2.0 * sc, (bomb_ico.w - 8.0 * sc) / UV_UI_BOMB_ICON.aspect)
+    let b_w = b_h * UV_UI_BOMB_ICON.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, UV_UI_BOMB_ICON, bomb_ico.x + (bomb_ico.w - b_w) * 0.5, bomb_ico.y + (bomb_ico.h - b_h) * 0.5, b_w, b_h, b_tint, b_tint, b_tint, 1.0)
+    ui_emit_text_centered(mut w, mut cmd, mut data, bomb_lbl, "BOMB", 11.0 * sc, gota.ui.rgba(0.98, 0.94, 0.84, 1.0), true)
+
+    let wp_w = 266.0 * sc
+    let wp_h = 94.0 * sc
+    let wp_r = gota.ui.rect(vp_w - margin - wp_w, vp_h - margin - wp_h, wp_w, wp_h)
+    ui_draw_brass(mut w, mut cmd, mut data, wp_r, 9.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+    let wp_in = wp_r.inset(8.0 * sc)
+    let (gauge_r, wp_right) = wp_in.split_left(58.0 * sc, 8.0 * sc)
+    let g_h = gota.math.minf(gauge_r.h - 6.0 * sc, (gauge_r.w - 4.0 * sc) / UV_DECOR_GAUGE.aspect)
+    let g_w = g_h * UV_DECOR_GAUGE.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, UV_DECOR_GAUGE, gauge_r.x + (gauge_r.w - g_w) * 0.5, gauge_r.y + (gauge_r.h - g_h) * 0.5, g_w, g_h, 1.0, 1.0, 1.0, 1.0)
+
+    let (wp_top, wp_bot) = wp_right.split_top(20.0 * sc, 4.0 * sc)
+    ui_emit_text_centered(mut w, mut cmd, mut data, wp_top, weapon_name(s.player.primary_wpn), 13.0 * sc, gota.ui.rgba(0.99, 0.94, 0.82, 1.0), true)
+    let (wp_sec_box, wp_main_box) = wp_bot.split_right(62.0 * sc, 6.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, wp_main_box, 5.0 * sc, gota.ui.rgba(0.95, 0.89, 0.77, 0.95))
+    ui_draw_parchment(mut w, mut cmd, mut data, wp_sec_box, 5.0 * sc, gota.ui.rgba(0.86, 0.79, 0.68, 0.92))
+
+    let puv = weapon_uv(s.player.primary_wpn)
+    let ph_draw = gota.math.minf(wp_main_box.h - 12.0 * sc, (wp_main_box.w - 16.0 * sc) / gota.math.maxf(puv.aspect, 0.5))
+    let pw_draw = ph_draw * puv.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, puv, wp_main_box.x + (wp_main_box.w - pw_draw) * 0.5, wp_main_box.y + (wp_main_box.h - ph_draw) * 0.5, pw_draw, ph_draw, 1.0, 1.0, 1.0, 1.0)
+
+    let suv = weapon_uv(s.player.secondary_wpn)
+    let (sec_lbl, sec_ico) = wp_sec_box.inset(4.0 * sc).split_bottom(12.0 * sc, 2.0 * sc)
+    let sh_draw = gota.math.minf(sec_ico.h - 2.0 * sc, (sec_ico.w - 4.0 * sc) / gota.math.maxf(suv.aspect, 0.5))
+    let sw_draw = sh_draw * suv.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, suv, sec_ico.x + (sec_ico.w - sw_draw) * 0.5, sec_ico.y + (sec_ico.h - sh_draw) * 0.5, sw_draw, sh_draw, 0.94, 0.94, 0.94, 0.96)
+    ui_emit_text_centered(mut w, mut cmd, mut data, sec_lbl, "Q SWAP", 9.0 * sc, ink, false)
+
+    let room = s.rooms[s.current_room.to_u64()]
+    if room.kind == ROOM_KIND_SHOP {
+        let shop_w = 640.0 * sc
+        let shop_h = 58.0 * sc
+        let sr = gota.ui.rect((vp_w - shop_w) * 0.5, vp_h - margin - shop_h, shop_w, shop_h)
+        ui_draw_parchment(mut w, mut cmd, mut data, sr, 9.0 * sc, gota.ui.rgba(0.97, 0.91, 0.80, 0.96))
+        let sin = sr.inset_xy(18.0 * sc, 7.0 * sc)
+        let (st1, st2) = sin.split_top(22.0 * sc, 2.0 * sc)
+        ui_emit_text_centered(mut w, mut cmd, mut data, st1, "APOTHECARY SHOP  -  PRESS [E] NEAR PEDESTAL", 13.5 * sc, gota.ui.rgba(0.46, 0.12, 0.12, 1.0), false)
+        ui_emit_text_centered(mut w, mut cmd, mut data, st2, "15G TONIC  |  25G BANDOLIER  |  35G STAR  |  SCOURGE DEAL: +1.5X DMG (+1 SCOURGE)", 10.8 * sc, ink, false)
+    } else if room.kind == ROOM_KIND_TREASURE || room.kind == ROOM_KIND_SHRINE {
+        let bw = 420.0 * sc
+        let bh = 38.0 * sc
+        let br = gota.ui.rect((vp_w - bw) * 0.5, vp_h - margin - bh, bw, bh)
+        ui_draw_parchment(mut w, mut cmd, mut data, br, 8.0 * sc, gota.ui.rgba(0.97, 0.91, 0.80, 0.95))
+        let txt = if room.kind == ROOM_KIND_TREASURE {
+            "PRESS [E] AT SCOURGE PEDESTAL TO CLAIM TREASURE"
+        } else {
+            "PRESS [E] AT GREED DICE SHRINE TO ROLL FATE"
+        }
+        ui_emit_text_centered(mut w, mut cmd, mut data, br, txt, 13.0 * sc, ink, false)
+    }
+}
+
+priv fn State.emit_title_ui(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    ptr: gota.ui.UiPointer,
+    vp_w: f32,
+    vp_h: f32,
+    sc: f32,
+) {
+    let off_bg = w.data_len.to_u32()
+    let bg_q: u32 = 0
+    bg_q += w.push_solid_quad(mut data, 0.0, 0.0, vp_w, vp_h, 0.42, 0.11, 0.13, 0.92)
+    w.emit_ui_quads(mut cmd, TEX_FONT, bg_q, off_bg)
+
+    let off_rays = w.data_len.to_u32()
+    let rq: u32 = 0
+    let cx = vp_w * 0.36
+    let cy = vp_h * 0.50
+    let ray_len = gota.math.maxf(vp_w, vp_h) * 1.4
+    for k in 0u32..16u32 {
+        let ang = k.to_f32() * (gota.math.TAU / 16.0) + s.elapsed * 0.08
+        if w.push_ui_quad_rot(mut data, cx, cy, ray_len, 42.0 * sc, ang, 0.94, 0.72, 0.34, 0.14) {
+            rq += 1
+        }
+    }
+    w.emit_ui_sprites(mut cmd, TEX_FONT, gota.render.UI_FLAG_NONE, rq, off_rays)
+
+    let frame_w = gota.math.minf(vp_w - 64.0 * sc, 960.0 * sc)
+    let frame_h = gota.math.minf(vp_h - 64.0 * sc, 540.0 * sc)
+    let frame = gota.ui.rect((vp_w - frame_w) * 0.5, (vp_h - frame_h) * 0.5, frame_w, frame_h)
+    ui_draw_brass(mut w, mut cmd, mut data, frame, 14.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+
+    let inner = frame.inset(20.0 * sc)
+    let off_in = w.data_len.to_u32()
+    let iq = w.push_solid_quad(mut data, inner.x, inner.y, inner.w, inner.h, 0.54, 0.16, 0.18, 0.88)
+    w.emit_ui_quads(mut cmd, TEX_FONT, iq, off_in)
+
+    let (footer_r, main_area) = inner.split_bottom(34.0 * sc, 12.0 * sc)
+    let (left_col, right_col) = main_area.split_left(main_area.w * 0.44, 18.0 * sc)
+
+    let bob = gota.math.sinf(s.elapsed * 3.2) * 6.0 * sc
+    let hero_h = gota.math.minf(left_col.h * 0.82, 320.0 * sc)
+    let hero_w = hero_h * UV_SHERIFF_IDLE.aspect
+    let hx = left_col.x + (left_col.w - hero_w) * 0.5 - 12.0 * sc
+    let hy = left_col.y + (left_col.h - hero_h) * 0.5 + bob
+    ui_draw_uv(mut w, mut cmd, mut data, UV_SHERIFF_IDLE, hx, hy, hero_w, hero_h, 1.0, 1.0, 1.0, 1.0)
+    let gun_w = 148.0 * sc
+    let gun_h = gun_w / UV_WPN_BLUNDERBUSS.aspect
+    ui_draw_uv(mut w, mut cmd, mut data, UV_WPN_BLUNDERBUSS, hx + hero_w * 0.56, hy + hero_h * 0.50, gun_w, gun_h, 1.0, 1.0, 1.0, 1.0)
+
+    let right_pad = right_col.inset_xy(10.0 * sc, 14.0 * sc)
+    let (banner_r, btns_area) = right_pad.split_top(146.0 * sc, 24.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, banner_r, 12.0 * sc, gota.ui.rgba(0.98, 0.92, 0.80, 1.0))
+    let ban_in = banner_r.inset_xy(16.0 * sc, 12.0 * sc)
+    let (b_title, b_sub) = ban_in.split_top(ban_in.h * 0.66, 4.0 * sc)
+    ui_emit_text_centered(mut w, mut cmd, mut data, b_title, "FIBRIN", 66.0 * sc, gota.ui.rgba(0.54, 0.11, 0.12, 1.0), true)
+    ui_emit_text_centered(mut w, mut cmd, mut data, b_sub, "CORPUSCLE POP  -  01 ATRIUM PARLOR", 14.5 * sc, gota.ui.rgba(0.32, 0.19, 0.12, 1.0), false)
+
+    let btn_w = gota.math.minf(btns_area.w, 290.0 * sc)
+    let btn_h = 54.0 * sc
+    let btn_x = btns_area.x + (btns_area.w - btn_w) * 0.5
+    let btn_gap = 14.0 * sc
+
+    let b_play = draw_vintage_button(mut w, mut cmd, mut data, gota.ui.rect(btn_x, btns_area.y, btn_w, btn_h), "PLAY", 24.0 * sc, ptr, true)
+    let b_set = draw_vintage_button(mut w, mut cmd, mut data, gota.ui.rect(btn_x, btns_area.y + btn_h + btn_gap, btn_w, btn_h), "SETTINGS", 21.0 * sc, ptr, false)
+    let b_best = draw_vintage_button(mut w, mut cmd, mut data, gota.ui.rect(btn_x, btns_area.y + (btn_h + btn_gap) * 2.0, btn_w, btn_h), "BESTIARY", 21.0 * sc, ptr, false)
+
+    if b_play.clicked {
+        s.init_run(s.run_seed + 137)
+        s.mode = MODE_PLAY
+    } else if b_set.clicked {
+        s.prev_mode = MODE_TITLE
+        s.mode = MODE_SETTINGS
+    } else if b_best.clicked {
+        s.prev_mode = MODE_TITLE
+        s.mode = MODE_BESTIARY
+    }
+
+    ui_draw_parchment(mut w, mut cmd, mut data, footer_r, 6.0 * sc, gota.ui.rgba(0.95, 0.89, 0.77, 0.94))
+    ui_emit_text_centered(mut w, mut cmd, mut data, footer_r, "WASD MOVE  |  MOUSE AIM & FIRE  |  SPACE/RMB DODGE-ROLL  |  Q SWAP  |  E INTERACT/BOMB  |  M MUTE", 11.8 * sc, gota.ui.rgba(0.24, 0.14, 0.10, 1.0), false)
+}
+
+priv fn State.emit_settings_ui(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    ptr: gota.ui.UiPointer,
+    vp_w: f32,
+    vp_h: f32,
+    sc: f32,
+) {
+    let off_dim = w.data_len.to_u32()
+    let dq = w.push_solid_quad(mut data, 0.0, 0.0, vp_w, vp_h, 0.10, 0.04, 0.05, 0.68)
+    w.emit_ui_quads(mut cmd, TEX_FONT, dq, off_dim)
+
+    let cw = 520.0 * sc
+    let ch = 430.0 * sc
+    let outer = gota.ui.rect((vp_w - cw) * 0.5, (vp_h - ch) * 0.5, cw, ch)
+    ui_draw_brass(mut w, mut cmd, mut data, outer, 12.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+    let card = outer.inset(12.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, card, 10.0 * sc, gota.ui.rgba(0.97, 0.91, 0.80, 0.98))
+
+    let inner = card.inset_xy(26.0 * sc, 20.0 * sc)
+    let theme = vintage_theme()
+    let ink = theme.text
+
+    let (hdr_r, rem1) = inner.split_top(42.0 * sc, 16.0 * sc)
+    let title = if s.mode == MODE_PAUSE { "PAUSED - SETTINGS" } else { "SETTINGS" }
+    ui_emit_text_centered(mut w, mut cmd, mut data, hdr_r, title, 28.0 * sc, gota.ui.rgba(0.50, 0.11, 0.12, 1.0), false)
+
+    let row_h = 38.0 * sc
+    let (r_mus, rem2) = rem1.split_top(row_h, 14.0 * sc)
+    let (mlbl, mrest) = r_mus.split_left(145.0 * sc, 10.0 * sc)
+    let (mpct, msl) = mrest.split_right(54.0 * sc, 10.0 * sc)
+    let mlb = [0u8; 16]
+    let mln = fmt_str_into(mut mlb, 0, "MUSIC VOL")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, mlbl, mlb, mln, 16.0 * sc, ink, false)
+    let mres = gota.ui.draw_slider(mut w, mut cmd, mut data, msl.inset_xy(0.0, 6.0 * sc), s.settings.music_vol, 0.0, 1.0, ptr, theme)
+    if mres.changed {
+        s.settings.music_vol = mres.value
+        s.save_dirty = true
+    }
+    let mb = [0u8; 16]
+    let mn = fmt_u32_into(mut mb, 0, gota.math.floorf(s.settings.music_vol * 100.0 + 0.5).to_u32())
+    mn = fmt_str_into(mut mb, mn, "%")
+    ui_emit_bytes_right(mut w, mut cmd, mut data, mpct, mb, mn, 15.0 * sc, ink, false)
+
+    let (r_sfx, rem3) = rem2.split_top(row_h, 14.0 * sc)
+    let (slbl, srest) = r_sfx.split_left(145.0 * sc, 10.0 * sc)
+    let (spct, ssl) = srest.split_right(54.0 * sc, 10.0 * sc)
+    let slb = [0u8; 16]
+    let sln = fmt_str_into(mut slb, 0, "SFX VOL")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, slbl, slb, sln, 16.0 * sc, ink, false)
+    let sres = gota.ui.draw_slider(mut w, mut cmd, mut data, ssl.inset_xy(0.0, 6.0 * sc), s.settings.sfx_vol, 0.0, 1.0, ptr, theme)
+    if sres.changed {
+        s.settings.sfx_vol = sres.value
+        s.save_dirty = true
+    }
+    let sb = [0u8; 16]
+    let sn = fmt_u32_into(mut sb, 0, gota.math.floorf(s.settings.sfx_vol * 100.0 + 0.5).to_u32())
+    sn = fmt_str_into(mut sb, sn, "%")
+    ui_emit_bytes_right(mut w, mut cmd, mut data, spct, sb, sn, 15.0 * sc, ink, false)
+
+    let (r_shk, rem4) = rem3.split_top(row_h, 14.0 * sc)
+    let t_shk = gota.ui.draw_toggle(mut w, mut cmd, mut data, FONT_ATLAS, r_shk, "SCREEN SHAKE", s.settings.screen_shake, 16.0 * sc, ptr, theme)
+    if t_shk.changed {
+        s.settings.screen_shake = t_shk.value
+        s.save_dirty = true
+    }
+
+    let (r_grn, rem5) = rem4.split_top(row_h, 24.0 * sc)
+    let t_grn = gota.ui.draw_toggle(mut w, mut cmd, mut data, FONT_ATLAS, r_grn, "VINTAGE GRAIN", s.settings.vintage_grain, 16.0 * sc, ptr, theme)
+    if t_grn.changed {
+        s.settings.vintage_grain = t_grn.value
+        s.save_dirty = true
+    }
+
+    let (btn_row, _) = rem5.split_bottom(48.0 * sc, 0.0)
+    if s.prev_mode == MODE_PLAY {
+        let b1_r = btn_row.grid_cell(3, 1, 0, 0, 10.0 * sc, 0.0)
+        let b2_r = btn_row.grid_cell(3, 1, 1, 0, 10.0 * sc, 0.0)
+        let b3_r = btn_row.grid_cell(3, 1, 2, 0, 10.0 * sc, 0.0)
+        if draw_vintage_button(mut w, mut cmd, mut data, b1_r, "RESUME", 16.0 * sc, ptr, true).clicked {
+            s.mode = MODE_PLAY
+        }
+        if draw_vintage_button(mut w, mut cmd, mut data, b2_r, "RESTART", 16.0 * sc, ptr, false).clicked {
+            s.init_run(s.run_seed + 97)
+            s.mode = MODE_PLAY
+        }
+        if draw_vintage_button(mut w, mut cmd, mut data, b3_r, "TITLE", 16.0 * sc, ptr, false).clicked {
+            s.mode = MODE_TITLE
+        }
+    } else {
+        let back_r = btn_row.align_center(180.0 * sc, 48.0 * sc)
+        if draw_vintage_button(mut w, mut cmd, mut data, back_r, "BACK", 18.0 * sc, ptr, true).clicked {
+            s.mode = MODE_TITLE
+        }
+    }
+}
+
+priv fn State.emit_bestiary_ui(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    ptr: gota.ui.UiPointer,
+    vp_w: f32,
+    vp_h: f32,
+    sc: f32,
+) {
+    let off_dim = w.data_len.to_u32()
+    let dq = w.push_solid_quad(mut data, 0.0, 0.0, vp_w, vp_h, 0.10, 0.04, 0.05, 0.72)
+    w.emit_ui_quads(mut cmd, TEX_FONT, dq, off_dim)
+
+    let cw = 760.0 * sc
+    let ch = 490.0 * sc
+    let outer = gota.ui.rect((vp_w - cw) * 0.5, (vp_h - ch) * 0.5, cw, ch)
+    ui_draw_brass(mut w, mut cmd, mut data, outer, 12.0 * sc, gota.ui.rgba(1.0, 0.96, 0.90, 1.0))
+    let card = outer.inset(12.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, card, 10.0 * sc, gota.ui.rgba(0.97, 0.91, 0.80, 0.98))
+
+    let inner = card.inset_xy(24.0 * sc, 18.0 * sc)
+    let (hdr, rem1) = inner.split_top(38.0 * sc, 14.0 * sc)
+    let (btn_r, grid_r) = rem1.split_bottom(46.0 * sc, 14.0 * sc)
+    let ink = gota.ui.rgba(0.22, 0.12, 0.08, 1.0)
+    ui_emit_text_centered(mut w, mut cmd, mut data, hdr, "BLOODSTREAM BESTIARY", 26.0 * sc, gota.ui.rgba(0.50, 0.11, 0.12, 1.0), false)
+
+    let uvs = [UV_GERM_IDLE, UV_OCTOPUS_IDLE, UV_THUG_IDLE, UV_PHONOGRAPH_IDLE, UV_DON_CLOT_IDLE, UV_COLLECTOR_IDLE]
+    let names = ["GERM GANGSTER", "VIRUS OCTOPUS", "CHOLESTEROL THUG", "PLAGUE PHONOGRAPH", "DON CLOT", "SCOURGE COLLECTOR"]
+    for idx in 0u32..6u32 {
+        let cell = grid_r.grid_cell(3, 2, idx % 3, idx / 3, 12.0 * sc, 12.0 * sc)
+        ui_draw_parchment(mut w, mut cmd, mut data, cell, 6.0 * sc, gota.ui.rgba(0.94, 0.87, 0.74, 0.96))
+        let cin = cell.inset(8.0 * sc)
+        let (lbl_r, img_r) = cin.split_bottom(22.0 * sc, 4.0 * sc)
+        let uv = uvs[idx.to_u64()]
+        let ih = gota.math.minf(img_r.h - 4.0 * sc, (img_r.w - 8.0 * sc) / gota.math.maxf(uv.aspect, 0.4))
+        let iw = ih * uv.aspect
+        ui_draw_uv(mut w, mut cmd, mut data, uv, img_r.x + (img_r.w - iw) * 0.5, img_r.y + (img_r.h - ih) * 0.5, iw, ih, 1.0, 1.0, 1.0, 1.0)
+        ui_emit_text_centered(mut w, mut cmd, mut data, lbl_r, names[idx.to_u64()], 12.5 * sc, ink, false)
+    }
+
+    let back_r = btn_r.align_center(180.0 * sc, 44.0 * sc)
+    if draw_vintage_button(mut w, mut cmd, mut data, back_r, "BACK", 17.0 * sc, ptr, true).clicked {
+        s.mode = s.prev_mode
+    }
+}
+
+priv fn State.emit_summary_ui(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    ptr: gota.ui.UiPointer,
+    vp_w: f32,
+    vp_h: f32,
+    sc: f32,
+) {
+    let off_dim = w.data_len.to_u32()
+    let dq = w.push_solid_quad(mut data, 0.0, 0.0, vp_w, vp_h, 0.12, 0.05, 0.06, 0.72)
+    w.emit_ui_quads(mut cmd, TEX_FONT, dq, off_dim)
+
+    let cw = 540.0 * sc
+    let ch = 468.0 * sc
+    let outer = gota.ui.rect((vp_w - cw) * 0.5, (vp_h - ch) * 0.5, cw, ch)
+    ui_draw_brass(mut w, mut cmd, mut data, outer, 10.0 * sc, gota.ui.rgba(0.95, 0.88, 0.76, 1.0))
+    let paper = outer.inset(10.0 * sc)
+    ui_draw_parchment(mut w, mut cmd, mut data, paper, 12.0 * sc, gota.ui.rgba(0.97, 0.92, 0.82, 0.99))
+
+    let inner = paper.inset_xy(30.0 * sc, 20.0 * sc)
+    let ink = gota.ui.rgba(0.18, 0.11, 0.08, 1.0)
+    let crimson = gota.ui.rgba(0.70, 0.14, 0.15, 1.0)
+
+    let (mast_r, rem1) = inner.split_top(42.0 * sc, 2.0 * sc)
+    let (sub_r, rem2) = rem1.split_top(22.0 * sc, 10.0 * sc)
+    ui_emit_text_centered(mut w, mut cmd, mut data, mast_r, "EXTRA! EXTRA!", 36.0 * sc, ink, false)
+    ui_emit_text_centered(mut w, mut cmd, mut data, sub_r, "THE DAILY CORPUSCLE  -  ATRIUM EDITION", 13.5 * sc, gota.ui.rgba(0.40, 0.25, 0.18, 1.0), false)
+
+    let off_rule = w.data_len.to_u32()
+    let rq = w.push_solid_quad(mut data, inner.x, sub_r.y + sub_r.h + 4.0 * sc, inner.w, 2.0 * sc, 0.24, 0.14, 0.10, 0.85)
+    w.emit_ui_quads(mut cmd, TEX_FONT, rq, off_rule)
+
+    let (stamp_r, rem3) = rem2.split_top(50.0 * sc, 16.0 * sc)
+    let stamp_box = stamp_r.align_center(320.0 * sc, 44.0 * sc)
+    let off_st = w.data_len.to_u32()
+    let sq: u32 = 0
+    sq += w.push_solid_quad(mut data, stamp_box.x, stamp_box.y, stamp_box.w, stamp_box.h, crimson.r, crimson.g, crimson.b, 0.95)
+    let st_in = stamp_box.inset(3.0 * sc)
+    sq += w.push_solid_quad(mut data, st_in.x, st_in.y, st_in.w, st_in.h, 0.97, 0.92, 0.82, 0.96)
+    w.emit_ui_quads(mut cmd, TEX_FONT, sq, off_st)
+    let stamp_txt = if s.victory { "BOSS DEFEATED!" } else { "KNOCKED OUT!" }
+    ui_emit_text_centered(mut w, mut cmd, mut data, stamp_box, stamp_txt, 24.0 * sc, crimson, false)
+
+    let (btn_row, stats_area) = rem3.split_bottom(50.0 * sc, 18.0 * sc)
+    let row_h = 32.0 * sc
+
+    let r0 = gota.ui.rect(stats_area.x, stats_area.y, stats_area.w, row_h)
+    let r1 = gota.ui.rect(stats_area.x, stats_area.y + row_h, stats_area.w, row_h)
+    let r2 = gota.ui.rect(stats_area.x, stats_area.y + row_h * 2.0, stats_area.w, row_h)
+    let r3 = gota.ui.rect(stats_area.x, stats_area.y + row_h * 3.0, stats_area.w, row_h)
+    let r4 = gota.ui.rect(stats_area.x, stats_area.y + row_h * 4.0, stats_area.w, row_h)
+
+    let b0 = [0u8; 32]
+    let n0 = fmt_str_into(mut b0, 0, "FLOOR REACHED:")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, r0, b0, n0, 17.0 * sc, ink, false)
+    let v0 = [0u8; 16]
+    let vn0 = fmt_u32_into(mut v0, 0, s.floor)
+    ui_emit_bytes_right(mut w, mut cmd, mut data, r0, v0, vn0, 17.0 * sc, ink, false)
+
+    let b1 = [0u8; 32]
+    let n1 = fmt_str_into(mut b1, 0, "SCORE:")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, r1, b1, n1, 17.0 * sc, ink, false)
+    let v1 = [0u8; 16]
+    let vn1 = fmt_u32_into(mut v1, 0, if s.score > 0 { s.score.to_u32() } else { 0u32 })
+    ui_emit_bytes_right(mut w, mut cmd, mut data, r1, v1, vn1, 17.0 * sc, crimson, false)
+
+    let b2 = [0u8; 32]
+    let n2 = fmt_str_into(mut b2, 0, "SCOURGE MULTIPLIER:")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, r2, b2, n2, 17.0 * sc, ink, false)
+    let mult_tenths = gota.math.floorf(scourge_multiplier(s.scourge) * 10.0 + 0.5).to_u32()
+    let v2 = [0u8; 16]
+    let vn2 = fmt_str_into(mut v2, 0, "x")
+    vn2 = fmt_u32_into(mut v2, vn2, mult_tenths / 10)
+    vn2 = fmt_str_into(mut v2, vn2, ".")
+    vn2 = fmt_u32_into(mut v2, vn2, mult_tenths % 10)
+    ui_emit_bytes_right(mut w, mut cmd, mut data, r2, v2, vn2, 17.0 * sc, ink, false)
+
+    let b3 = [0u8; 32]
+    let n3 = fmt_str_into(mut b3, 0, "CORPUSCLES POPPED:")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, r3, b3, n3, 17.0 * sc, ink, false)
+    let v3 = [0u8; 16]
+    let vn3 = fmt_u32_into(mut v3, 0, s.kills)
+    ui_emit_bytes_right(mut w, mut cmd, mut data, r3, v3, vn3, 17.0 * sc, ink, false)
+
+    let b4 = [0u8; 32]
+    let n4 = fmt_str_into(mut b4, 0, "BEST RUN:")
+    ui_emit_bytes_left(mut w, mut cmd, mut data, r4, b4, n4, 17.0 * sc, ink, false)
+    let v4 = [0u8; 16]
+    let vn4 = fmt_u32_into(mut v4, 0, if s.best_score > 0 { s.best_score.to_u32() } else { 0u32 })
+    ui_emit_bytes_right(mut w, mut cmd, mut data, r4, v4, vn4, 17.0 * sc, ink, false)
+
+    let play_r = btn_row.grid_cell(2, 1, 0, 0, 14.0 * sc, 0.0)
+    let title_r = btn_row.grid_cell(2, 1, 1, 0, 14.0 * sc, 0.0)
+    if draw_vintage_button(mut w, mut cmd, mut data, play_r, "PLAY AGAIN", 18.0 * sc, ptr, true).clicked {
+        s.init_run(s.run_seed + 53)
+        s.mode = MODE_PLAY
+    }
+    if draw_vintage_button(mut w, mut cmd, mut data, title_r, "TITLE", 18.0 * sc, ptr, false).clicked {
+        s.mode = MODE_TITLE
+    }
+}
+
+pub fn State.render_frame(
+    mut s: State,
+    mut w: gota.render.CmdWriter,
+    mut cmd: [u32],
+    mut data: [f32],
+    vp_w: f32,
+    vp_h: f32,
+) {
+    let sc = gota.math.clampf(gota.math.minf(vp_w / 1280.0, vp_h / 720.0), 0.72, 1.65)
+    let ptr = gota.ui.UiPointer {
+        x: s.ptr_x
+        y: s.ptr_y
+        down: s.ptr_down
+        pressed: s.ptr_pressed
+        released: s.ptr_released
+    }
+
+    s.emit_world_2d(mut w, mut cmd, mut data, vp_w, vp_h)
+
+    if s.mode == MODE_TITLE {
+        s.emit_title_ui(mut w, mut cmd, mut data, ptr, vp_w, vp_h, sc)
+    } else if s.mode == MODE_PLAY {
+        s.emit_hud(mut w, mut cmd, mut data, vp_w, vp_h, sc)
+    } else if s.mode == MODE_PAUSE || s.mode == MODE_SETTINGS {
+        if s.prev_mode == MODE_PLAY {
+            s.emit_hud(mut w, mut cmd, mut data, vp_w, vp_h, sc)
+        }
+        s.emit_settings_ui(mut w, mut cmd, mut data, ptr, vp_w, vp_h, sc)
+    } else if s.mode == MODE_BESTIARY {
+        s.emit_bestiary_ui(mut w, mut cmd, mut data, ptr, vp_w, vp_h, sc)
+    } else {
+        s.emit_hud(mut w, mut cmd, mut data, vp_w, vp_h, sc)
+        s.emit_summary_ui(mut w, mut cmd, mut data, ptr, vp_w, vp_h, sc)
+    }
+}
