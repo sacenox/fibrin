@@ -1,0 +1,141 @@
+namespace fibrin_native
+
+@derive(Copy)
+pub struct SaveData {
+    pub music_vol: f32
+    pub sfx_vol: f32
+    pub shake: bool
+    pub grain: bool
+    pub best_score: i32
+}
+
+pub const DEFAULT_SAVE: SaveData = SaveData {
+    music_vol: 0.72f32
+    sfx_vol: 0.85f32
+    shake: true
+    grain: true
+    best_score: 0
+}
+
+priv fn fmt_f32_3(v: f32) -> str {
+    let c = std.f32.clamp(v, 0.0f32, 1.0f32)
+    let scaled = std.f64.round(c.to_f64() * 1000.0).to_u64()
+    let whole = scaled / 1000u64
+    let frac = scaled % 1000u64
+    let d1 = frac / 100u64
+    let d2 = (frac / 10u64) % 10u64
+    let d3 = frac % 10u64
+    "$whole.$d1$d2$d3"
+}
+
+pub fn resolve_save_path() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_STATE_HOME") {
+        .Some(v) => {
+            let t = v.trim()
+            if t.len() > 0u64 {
+                return .Some(std.path.join(t, "fibrin/save.json"))
+            }
+        }
+        .None => {}
+    }
+    match std.sys.Env.var("HOME") {
+        .Some(h) => {
+            let t = h.trim()
+            if t.len() > 0u64 {
+                return .Some(std.path.join(t, ".local/state/fibrin/save.json"))
+            }
+        }
+        .None => {}
+    }
+    .None
+}
+
+pub fn encode_save_json(d: SaveData) -> str {
+    let mv = fmt_f32_3(d.music_vol)
+    let sv = fmt_f32_3(d.sfx_vol)
+    let sh = if d.shake { "true" } else { "false" }
+    let gr = if d.grain { "true" } else { "false" }
+    let bs = if d.best_score > 0 { d.best_score } else { 0 }
+    "{\"musicVol\":$mv,\"sfxVol\":$sv,\"shake\":$sh,\"grain\":$gr,\"bestScore\":$bs}\n"
+}
+
+pub fn decode_save_json(bytes: [u8]) -> Option<SaveData> {
+    let out = DEFAULT_SAVE
+    let ok: Result<(), std.json.Bad> = try {
+        let root = std.json.Cursor.new(bytes)
+        match root.opt_field("musicVol")? {
+            .Some(f) => {
+                let v = f.as_f64()?.to_f32()
+                if v == v { out.music_vol = std.f32.clamp(v, 0.0f32, 1.0f32) }
+            }
+            .None => {}
+        }
+        match root.opt_field("sfxVol")? {
+            .Some(f) => {
+                let v = f.as_f64()?.to_f32()
+                if v == v { out.sfx_vol = std.f32.clamp(v, 0.0f32, 1.0f32) }
+            }
+            .None => {}
+        }
+        match root.opt_field("shake")? {
+            .Some(f) => { out.shake = f.as_bool()? }
+            .None => {}
+        }
+        match root.opt_field("grain")? {
+            .Some(f) => { out.grain = f.as_bool()? }
+            .None => {}
+        }
+        match root.opt_i64("bestScore")? {
+            .Some(v) => {
+                if v > 0i64 {
+                    out.best_score = std.num.min(v, 2_147_483_647i64).to_i32()
+                }
+            }
+            .None => {}
+        }
+    }
+    match ok {
+        .Ok(_) => .Some(out)
+        .Err(_) => .None
+    }
+}
+
+priv fn save_parent_dir(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() <= 1u64 {
+        return ""
+    }
+    let dirs: Vec<str> = []
+    for i in 0u64..(parts.len() - 1u64) {
+        dirs.push(parts[i].clone())
+    }
+    std.text.join(dirs, "/")
+}
+
+pub fn load_save_file(path: str) -> Option<SaveData> needs { std.sys.Fs } {
+    let read_res: Result<Vec<u8>, std.sys.IoError> = try {
+        if !std.sys.Fs.exists(path)? {
+            return .None
+        }
+        std.sys.Fs.read(path)?
+    }
+    match move read_res {
+        .Ok(bytes) => decode_save_json(bytes.view_of())
+        .Err(_) => .None
+    }
+}
+
+pub fn write_save_file(path: str, d: SaveData) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = save_parent_dir(path)
+    if dir.len() > 0u64 {
+        std.sys.Fs.make_dir_all(dir)?
+    }
+    let payload = encode_save_json(d)
+    let bytes: Vec<u8> = []
+    for i in 0u64..payload.len() {
+        bytes.push(payload.byte(i))
+    }
+    let tmp = "$path.tmp"
+    std.sys.Fs.write(tmp, bytes)?
+    std.sys.Fs.rename_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?
+}

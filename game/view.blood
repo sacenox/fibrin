@@ -1543,13 +1543,13 @@ priv fn State.emit_hud(
         if !rn.active { continue }
         if rn.kind == ROOM_KIND_SECRET && !rn.visited { continue }
         let show = rn.visited
-        let adj = false
-        for d in 0u32..4u32 {
+        let adj = for d in 0u32..4u32 {
             let nb = rn.doors[d.to_u64()]
             if nb >= 0 && s.rooms[nb.to_u64()].visited {
-                adj = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if !show && !adj { continue }
         let idx = (rn.gy * FLOOR_COLS + rn.gx).to_u64()
@@ -1657,12 +1657,12 @@ priv fn State.emit_hud(
     let bot_span = gota.math.maxf(bot_right - bot_left, 240.0 * sc)
     let bot_cx = bot_left + bot_span * 0.5
 
-    let has_portal = false
-    for i in 0u64..MAX_PROPS {
+    let has_portal = for i in 0u64..MAX_PROPS {
         if s.props[i].active && s.props[i].kind == PROP_PORTAL {
-            has_portal = true
-            break
+            break true
         }
+    } else {
+        false
     }
     if has_portal {
         let bw = gota.math.minf(540.0 * sc, bot_span)

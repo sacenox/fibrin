@@ -48,40 +48,9 @@ pub fn State.room_degree(s: State, room_idx: u32) -> u32 {
     deg
 }
 
-pub fn State.boss_reachable_without_treasure_or_secret(s: State) -> bool {
-    let seen = [false; 12]
-    let queue = [0u32; 12]
-    let qh: u64 = 0
-    let qt: u64 = 0
-    if s.room_count == 0 { return false }
-    seen[0] = true
-    queue[qt] = 0
-    qt += 1
-    while qh < qt {
-        let cur = queue[qh]
-        qh += 1
-        let r = s.rooms[cur.to_u64()]
-        if r.kind == ROOM_KIND_BOSS { return true }
-        for d in 0u32..4u32 {
-            if r.secret_dir == d.to_i32() && !r.secret_open { continue }
-            let nb = r.doors[d.to_u64()]
-            if nb < 0 || nb.to_u32() >= s.room_count { continue }
-            let nu = nb.to_u64()
-            if s.rooms[nu].kind == ROOM_KIND_TREASURE { continue }
-            if s.rooms[nu].kind == ROOM_KIND_SECRET { continue }
-            if !seen[nu] {
-                seen[nu] = true
-                queue[qt] = nb.to_u32()
-                qt += 1
-            }
-        }
-    }
-    false
-}
-
 pub fn State.generate_floor(mut s: State, seed: u32) {
     s.run_seed = if seed == 0u32 { 0xF1B2_1930u32 } else { seed }
-    s.rng = s.run_seed ^ (s.floor * 0x1357_246Bu32)
+    s.rng = s.run_seed ^ s.floor.wrapping_mul(0x1357_246Bu32)
     for i in 0u64..MAX_ROOMS {
         s.rooms[i] = EMPTY_ROOM_NODE
     }
@@ -279,36 +248,6 @@ pub fn State.generate_floor(mut s: State, seed: u32) {
     s.shopkeeper_aggro = false
 }
 
-pub fn State.room_reachable_count(s: State) -> u32 {
-    let seen = [false; 12]
-    let queue = [0u32; 12]
-    let qh: u64 = 0
-    let qt: u64 = 0
-    if s.room_count == 0 { return 0 }
-    seen[0] = true
-    queue[qt] = 0
-    qt += 1
-    let visited: u32 = 0
-    while qh < qt {
-        let cur = queue[qh]
-        qh += 1
-        visited += 1
-        let r = s.rooms[cur.to_u64()]
-        for d in 0u32..4u32 {
-            let nb = r.doors[d.to_u64()]
-            if nb >= 0 && nb.to_u32() < s.room_count {
-                let nu = nb.to_u64()
-                if !seen[nu] {
-                    seen[nu] = true
-                    queue[qt] = nb.to_u32()
-                    qt += 1
-                }
-            }
-        }
-    }
-    visited
-}
-
 pub fn State.clear_room_entities(mut s: State) {
     for i in 0u64..MAX_ENEMIES { s.enemies[i] = EMPTY_ENEMY }
     for i in 0u64..MAX_BULLETS { s.bullets[i] = EMPTY_BULLET }
@@ -504,7 +443,7 @@ pub fn State.load_room(mut s: State, room_idx: u32, from_dir: i32) {
                 s.tilemap.set(tx.to_i32(), ty.to_i32(), 0u16)
                 s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_SOLID)
             } else {
-                let h = ((tx * 73856093u32) ^ (ty * 19349663u32) ^ lseed) % 9
+                let h = (tx.wrapping_mul(73856093u32) ^ ty.wrapping_mul(19349663u32) ^ lseed) % 9
                 let floor_tile: u16 = if h == 0 { 3u16 } else if h <= 4 { 2u16 } else { 1u16 }
                 s.tilemap.set(tx.to_i32(), ty.to_i32(), floor_tile)
                 s.grid.set(tx.to_i32(), ty.to_i32(), gota.physics.TILE_EMPTY)

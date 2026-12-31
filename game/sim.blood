@@ -56,17 +56,12 @@ pub fn State.push_vfx(
     g: f32,
     b: f32,
 ) {
-    let slot: u64 = 0
-    let found = false
-    for i in 0u64..MAX_VFX {
+    let slot = for i in 0u64..MAX_VFX {
         if !s.vfx[i].active {
-            slot = i
-            found = true
-            break
+            break i
         }
-    }
-    if !found {
-        slot = (s.next_u32().to_u64()) % MAX_VFX
+    } else {
+        (s.next_u32().to_u64()) % MAX_VFX
     }
     s.vfx[slot] = VfxBurst {
         active: true
@@ -148,69 +143,35 @@ pub fn State.spawn_pickup(mut s: State, kind: u32, x: f32, y: f32) {
     }
 }
 
-pub fn State.spawn_bullet_ex(
-    mut s: State,
-    from_player: bool,
-    kind: u32,
-    x: f32,
-    y: f32,
-    vx: f32,
-    vy: f32,
-    radius: f32,
-    damage: f32,
-    max_life: f32,
-    homing: f32,
-    splits: bool,
-    bounces: u32,
-    piercing: bool,
-    wall_piercing: bool,
-) -> i32 {
-    let start: u64 = if from_player { 0 } else { PLAYER_BULLET_RESERVED }
+pub fn State.spawn_bullet(mut s: State, spec: BulletSpec) -> i32 {
+    let start: u64 = if spec.from_player { 0 } else { PLAYER_BULLET_RESERVED }
     for i in start..MAX_BULLETS {
         if !s.bullets[i].active {
             s.bullets[i] = Bullet {
                 active: true
-                from_player
+                from_player: spec.from_player
                 reflected: false
-                piercing
-                wall_piercing
-                kind
-                x
-                y
-                vx
-                vy
-                radius
-                damage
+                piercing: spec.piercing
+                wall_piercing: spec.wall_piercing
+                kind: spec.kind
+                x: spec.x
+                y: spec.y
+                vx: spec.vx
+                vy: spec.vy
+                radius: spec.radius
+                damage: spec.damage
                 life: 0.0
-                max_life
-                homing
-                splits
-                bounces
-                rot: gota.math.atan2f(vy, vx)
+                max_life: spec.max_life
+                homing: spec.homing
+                splits: spec.splits
+                bounces: spec.bounces
+                rot: gota.math.atan2f(spec.vy, spec.vx)
                 hit_mask: 0
             }
             return i.to_i32()
         }
     }
     -1
-}
-
-pub fn State.spawn_bullet(
-    mut s: State,
-    from_player: bool,
-    kind: u32,
-    x: f32,
-    y: f32,
-    vx: f32,
-    vy: f32,
-    radius: f32,
-    damage: f32,
-    max_life: f32,
-    homing: f32,
-    splits: bool,
-    bounces: u32,
-) -> i32 {
-    s.spawn_bullet_ex(from_player, kind, x, y, vx, vy, radius, damage, max_life, homing, splits, bounces, false, false)
 }
 
 pub fn State.spawn_bomb(mut s: State, from_player: bool, x: f32, y: f32, vx: f32, vy: f32, fuse: f32) {
@@ -500,7 +461,7 @@ pub fn State.fire_weapon(mut s: State) -> bool {
             let a = ang + t * spread + s.rand_range(-0.04, 0.04)
             let spd = s.rand_range(445.0, 515.0)
             let bkind = if s.player.primary_scourged { BULLET_SCOURGE } else if i % 2 == 0 { BULLET_MARIGOLD } else { BULLET_BUBBLE }
-            let _ = s.spawn_bullet(true, bkind, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 8.0, 9.5 * dmg_scale, 0.65, 0.0, false, extra_bounces)
+            let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: bkind, x: mx, y: my, vx: gota.math.cosf(a) * spd, vy: gota.math.sinf(a) * spd, radius: 8.0, damage: 9.5 * dmg_scale, max_life: 0.65, bounces: extra_bounces })
         }
         s.player.fire_cd = 0.52 / rate
         s.player.recoil_kick = 1.0
@@ -518,7 +479,7 @@ pub fn State.fire_weapon(mut s: State) -> bool {
         let a = ang + s.rand_range(-0.03, 0.03)
         let spd: f32 = 580.0
         let bk = if s.player.primary_scourged { BULLET_SCOURGE } else { BULLET_BUBBLE }
-        let _ = s.spawn_bullet(true, bk, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 8.5, 15.0 * dmg_scale, 0.95, 0.0, false, 1 + extra_bounces)
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: bk, x: mx, y: my, vx: gota.math.cosf(a) * spd, vy: gota.math.sinf(a) * spd, radius: 8.5, damage: 15.0 * dmg_scale, max_life: 0.95, bounces: 1 + extra_bounces })
         s.player.fire_cd = 0.24 / rate
         s.player.recoil_kick = 0.65
         s.cam.push(ang + gota.math.PI, 4.0)
@@ -532,7 +493,7 @@ pub fn State.fire_weapon(mut s: State) -> bool {
         let a = ang + s.rand_range(-0.09, 0.09)
         let spd: f32 = 550.0
         let bk = if s.player.primary_scourged { BULLET_SCOURGE } else { BULLET_MARIGOLD }
-        let _ = s.spawn_bullet(true, bk, mx, my, gota.math.cosf(a) * spd, gota.math.sinf(a) * spd, 6.5, 7.2 * dmg_scale, 0.82, 0.0, false, extra_bounces)
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: bk, x: mx, y: my, vx: gota.math.cosf(a) * spd, vy: gota.math.sinf(a) * spd, radius: 6.5, damage: 7.2 * dmg_scale, max_life: 0.82, bounces: extra_bounces })
         s.player.fire_cd = 0.095 / rate
         s.player.recoil_kick = 0.45
         s.cam.push(ang + gota.math.PI, 2.2)
@@ -546,7 +507,7 @@ pub fn State.fire_weapon(mut s: State) -> bool {
     } else if wpn == WPN_SYRINGE {
         let spd: f32 = 860.0
         let bk = if s.player.primary_scourged { BULLET_SCOURGE } else { BULLET_MARIGOLD }
-        let _ = s.spawn_bullet_ex(true, bk, mx, my, ca * spd, sa * spd, 7.5, 38.0 * dmg_scale, 1.1, 0.0, false, extra_bounces, true, false)
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: bk, x: mx, y: my, vx: ca * spd, vy: sa * spd, radius: 7.5, damage: 38.0 * dmg_scale, max_life: 1.1, bounces: extra_bounces, piercing: true })
         s.player.fire_cd = 0.64 / rate
         s.player.recoil_kick = 1.1
         s.player.body.apply_knockback(-ca * 135.0, -sa * 135.0)
@@ -1038,7 +999,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                 if s.enemies[i].burst_cd <= 0.0 {
                     let ang = gota.math.atan2f(dy, dx) + s.rand_range(-0.08, 0.08)
                     let bspd = 265.0 * spd_boost
-                    let _ = s.spawn_bullet(false, b_kind, ex + ndx * 18.0, ey + ndy * 18.0, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 7.0, dmg_sc, 2.2, 0.0, false, 0)
+                    let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: b_kind, x: ex + ndx * 18.0, y: ey + ndy * 18.0, vx: gota.math.cosf(ang) * bspd, vy: gota.math.sinf(ang) * bspd, radius: 7.0, damage: dmg_sc, max_life: 2.2 })
                     s.enemies[i].burst_left -= 1
                     s.enemies[i].burst_cd = 0.14
                     s.enemies[i].squash = -0.22
@@ -1077,7 +1038,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                         let ang = base + k.to_f32() * (gota.math.TAU / count.to_f32())
                         let bspd = 195.0 * spd_boost
                         let ok = if s.enemies[i].scourged { BULLET_SCOURGE } else { BULLET_BUBBLE }
-                        let _ = s.spawn_bullet(false, ok, ex, ey, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 8.0, dmg_sc, 2.8, 0.0, false, 0)
+                        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: ok, x: ex, y: ey, vx: gota.math.cosf(ang) * bspd, vy: gota.math.sinf(ang) * bspd, radius: 8.0, damage: dmg_sc, max_life: 2.8 })
                     }
                     s.enemies[i].spin_angle += 0.42
                     s.enemies[i].squash = -0.30
@@ -1127,7 +1088,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                     for k in 0u32..8u32 {
                         let ang = base + k.to_f32() * (gota.math.TAU / 8.0)
                         let bspd = 210.0 * spd_boost
-                        let _ = s.spawn_bullet(false, b_kind, ex, ey - 6.0, gota.math.cosf(ang) * bspd, gota.math.sinf(ang) * bspd, 7.5, dmg_sc, 2.7, 0.0, false, 0)
+                        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: b_kind, x: ex, y: ey - 6.0, vx: gota.math.cosf(ang) * bspd, vy: gota.math.sinf(ang) * bspd, radius: 7.5, damage: dmg_sc, max_life: 2.7 })
                     }
                     s.enemies[i].spin_angle += gota.math.PI / 8.0
                     s.enemies[i].squash = -0.28
@@ -1170,7 +1131,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                     let ang = gota.math.atan2f(py - s.enemies[i].body.y, px - s.enemies[i].body.x)
                     for k in 0u32..3u32 {
                         let a0 = ang + (k.to_f32() - 1.0) * 0.22
-                        let _ = s.spawn_bullet_ex(false, BULLET_BUBBLE, s.enemies[i].body.x, s.enemies[i].body.y, gota.math.cosf(a0) * 230.0, gota.math.sinf(a0) * 230.0, 8.5, dmg_sc, 3.0, 0.0, false, 0, false, true)
+                        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_BUBBLE, x: s.enemies[i].body.x, y: s.enemies[i].body.y, vx: gota.math.cosf(a0) * 230.0, vy: gota.math.sinf(a0) * 230.0, radius: 8.5, damage: dmg_sc, max_life: 3.0, wall_piercing: true })
                     }
                     s.enemies[i].squash = -0.25
                 }
@@ -1189,7 +1150,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                 let base_ang = gota.math.atan2f(dy, dx)
                 for k in 0u32..5u32 {
                     let a0 = base_ang + (k.to_f32() - 2.0) * 0.17
-                    let _ = s.spawn_bullet(false, BULLET_CHERRY, ex, ey, gota.math.cosf(a0) * 285.0, gota.math.sinf(a0) * 285.0, 8.0, 2.0, 2.2, 0.0, false, 0)
+                    let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: ex, y: ey, vx: gota.math.cosf(a0) * 285.0, vy: gota.math.sinf(a0) * 285.0, radius: 8.0, damage: 2.0, max_life: 2.2 })
                 }
                 s.enemies[i].squash = -0.28
                 s.enemies[i].fire_cd = 0.72
@@ -1219,8 +1180,8 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                     for k in 0u32..ring_n {
                         let a1 = k.to_f32() * (gota.math.TAU / ring_n.to_f32())
                         let a2 = a1 + (gota.math.PI / ring_n.to_f32())
-                        let _ = s.spawn_bullet(false, b_kind, s.enemies[i].body.x, s.enemies[i].body.y, gota.math.cosf(a1) * 235.0, gota.math.sinf(a1) * 235.0, 8.5, dmg_sc, 3.0, 0.0, false, 0)
-                        let _ = s.spawn_bullet(false, BULLET_BUBBLE, s.enemies[i].body.x, s.enemies[i].body.y, gota.math.cosf(a2) * 165.0, gota.math.sinf(a2) * 165.0, 7.5, dmg_sc, 3.2, 0.0, false, 0)
+                        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: b_kind, x: s.enemies[i].body.x, y: s.enemies[i].body.y, vx: gota.math.cosf(a1) * 235.0, vy: gota.math.sinf(a1) * 235.0, radius: 8.5, damage: dmg_sc, max_life: 3.0 })
+                        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_BUBBLE, x: s.enemies[i].body.x, y: s.enemies[i].body.y, vx: gota.math.cosf(a2) * 165.0, vy: gota.math.sinf(a2) * 165.0, radius: 7.5, damage: dmg_sc, max_life: 3.2 })
                     }
                 }
             } else {
@@ -1242,7 +1203,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                             for k in 0u32..3u32 {
                                 let off = (k.to_f32() - 1.0) * 0.45
                                 let a0 = base_ang + off
-                                let _ = s.spawn_bullet(false, BULLET_SCOURGE, ex, ey - 10.0, gota.math.cosf(a0) * 185.0, gota.math.sinf(a0) * 185.0, 10.0, dmg_sc, 1.35, 1.9, true, 0)
+                                let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: ex, y: ey - 10.0, vx: gota.math.cosf(a0) * 185.0, vy: gota.math.sinf(a0) * 185.0, radius: 10.0, damage: dmg_sc, max_life: 1.35, homing: 1.9, splits: true })
                             }
                             s.enemies[i].fire_cd = if mk2_enr { 1.15 } else if enr { 1.35 } else { 1.85 }
                         } else if pat == 1 {
@@ -1257,7 +1218,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                             for k in 0u32..spokes {
                                 let a0 = base + k.to_f32() * (gota.math.TAU / spokes.to_f32())
                                 let bspd = if enr { 245.0 } else { 205.0 }
-                                let _ = s.spawn_bullet(false, b_kind, ex, ey, gota.math.cosf(a0) * bspd, gota.math.sinf(a0) * bspd, 8.0, dmg_sc, 3.0, 0.0, false, 0)
+                                let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: b_kind, x: ex, y: ey, vx: gota.math.cosf(a0) * bspd, vy: gota.math.sinf(a0) * bspd, radius: 8.0, damage: dmg_sc, max_life: 3.0 })
                             }
                             s.enemies[i].spin_angle += 0.35
                             s.enemies[i].fire_cd = if mk2_enr { 0.72 } else if enr { 0.85 } else { 1.55 }
@@ -1338,7 +1299,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                             let a0 = base + arm.to_f32() * (gota.math.PI * 0.5)
                             for tier in 0u32..3u32 {
                                 let bspd = 175.0 + tier.to_f32() * 48.0
-                                let _ = s.spawn_bullet(false, BULLET_SCOURGE, ex, ey, gota.math.cosf(a0) * bspd, gota.math.sinf(a0) * bspd, 9.0, 2.0, 3.0, 0.0, false, 0)
+                                let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: ex, y: ey, vx: gota.math.cosf(a0) * bspd, vy: gota.math.sinf(a0) * bspd, radius: 9.0, damage: 2.0, max_life: 3.0 })
                             }
                         }
                         s.enemies[i].spin_angle += 0.36
@@ -1355,7 +1316,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                         let base_ang = gota.math.atan2f(dy, dx)
                         for k in 0u32..5u32 {
                             let a0 = base_ang + (k.to_f32() - 2.0) * 0.24
-                            let _ = s.spawn_bullet(false, BULLET_CHERRY, ex, ey, gota.math.cosf(a0) * 230.0, gota.math.sinf(a0) * 230.0, 8.0, 2.0, 2.5, 0.0, false, 0)
+                            let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: ex, y: ey, vx: gota.math.cosf(a0) * 230.0, vy: gota.math.sinf(a0) * 230.0, radius: 8.0, damage: 2.0, max_life: 2.5 })
                         }
                         s.enemies[i].fire_cd = if p2 { 1.25 } else { 1.65 }
                     }
@@ -1380,7 +1341,7 @@ priv fn State.step_enemies(mut s: State, dt: f32) {
                 let ang = gota.math.atan2f(dy, dx)
                 for k in 0u32..3u32 {
                     let a0 = ang + (k.to_f32() - 1.0) * 0.28
-                    let _ = s.spawn_bullet(false, BULLET_SCOURGE, ex, ey, gota.math.cosf(a0) * 240.0, gota.math.sinf(a0) * 240.0, 8.5, 2.0, 2.6, 0.8, false, 0)
+                    let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: ex, y: ey, vx: gota.math.cosf(a0) * 240.0, vy: gota.math.sinf(a0) * 240.0, radius: 8.5, damage: 2.0, max_life: 2.6, homing: 0.8 })
                 }
                 s.enemies[i].fire_cd = 1.55
             }
@@ -1646,7 +1607,7 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
                 let by = s.bullets[i].y
                 for k in 0u32..8u32 {
                     let a = k.to_f32() * (gota.math.TAU / 8.0) + 0.2
-                    let _ = s.spawn_bullet(false, BULLET_CHERRY, bx, by, gota.math.cosf(a) * 195.0, gota.math.sinf(a) * 195.0, 7.0, 1.0, 2.2, 0.0, false, 0)
+                    let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: bx, y: by, vx: gota.math.cosf(a) * 195.0, vy: gota.math.sinf(a) * 195.0, radius: 7.0, damage: 1.0, max_life: 2.2 })
                 }
             }
             s.bullets[i].active = false
@@ -1698,8 +1659,7 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
         }
 
         if !s.bullets[i].wall_piercing {
-            let hit_prop = false
-            for p in 0u64..MAX_PROPS {
+            let hit_prop = for p in 0u64..MAX_PROPS {
                 if !s.props[p].active { continue }
                 let pk = s.props[p].kind
                 if pk != PROP_RBC && pk != PROP_CRATE && pk != PROP_KEG && !(pk == PROP_SHOPKEEPER && s.bullets[i].from_player) { continue }
@@ -1711,10 +1671,11 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
                     s.push_vfx(VFX_SPARK, s.bullets[i].x, s.bullets[i].y, 0.0, 0.0, 0.0, 0.72, 0.14, 1.0, 0.92, 0.60)
                     if !s.bullets[i].piercing {
                         s.bullets[i].active = false
-                        hit_prop = true
-                        break
+                        break true
                     }
                 }
+            } else {
+                false
             }
             if hit_prop { continue }
         }
@@ -1968,14 +1929,14 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         let _ = s.spawn_enemy(ENEMY_THUG, cx + 235.0, cy - 35.0, true)
         let _ = s.spawn_enemy(ENEMY_PHONOGRAPH, cx + 215.0, cy + 115.0, false)
 
-        let _ = s.spawn_bullet(true, BULLET_MARIGOLD, cx - 70.0, cy - 22.0, 420.0, -70.0, 8.5, 10.0, 1.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(true, BULLET_BUBBLE, cx - 35.0, cy + 4.0, 460.0, 10.0, 9.0, 10.0, 1.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(true, BULLET_MARIGOLD, cx - 65.0, cy + 32.0, 420.0, 80.0, 8.5, 10.0, 1.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(true, BULLET_BUBBLE, cx + 15.0, cy - 8.0, 460.0, -15.0, 9.0, 10.0, 1.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(false, BULLET_CHERRY, cx + 75.0, cy - 65.0, -210.0, 25.0, 8.0, 1.0, 2.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(false, BULLET_CHERRY, cx + 95.0, cy + 68.0, -195.0, -40.0, 8.0, 1.0, 2.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(false, BULLET_SCOURGE, cx + 120.0, cy - 18.0, -225.0, 10.0, 9.5, 2.0, 2.0, 0.0, false, 0)
-        let _ = s.spawn_bullet(false, BULLET_BUBBLE, cx + 45.0, cy + 88.0, -180.0, -65.0, 8.0, 1.0, 2.0, 0.0, false, 0)
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_MARIGOLD, x: cx - 70.0, y: cy - 22.0, vx: 420.0, vy: -70.0, radius: 8.5, damage: 10.0, max_life: 1.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_BUBBLE, x: cx - 35.0, y: cy + 4.0, vx: 460.0, vy: 10.0, radius: 9.0, damage: 10.0, max_life: 1.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_MARIGOLD, x: cx - 65.0, y: cy + 32.0, vx: 420.0, vy: 80.0, radius: 8.5, damage: 10.0, max_life: 1.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_BUBBLE, x: cx + 15.0, y: cy - 8.0, vx: 460.0, vy: -15.0, radius: 9.0, damage: 10.0, max_life: 1.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: cx + 75.0, y: cy - 65.0, vx: -210.0, vy: 25.0, radius: 8.0, damage: 1.0, max_life: 2.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: cx + 95.0, y: cy + 68.0, vx: -195.0, vy: -40.0, radius: 8.0, damage: 1.0, max_life: 2.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: cx + 120.0, y: cy - 18.0, vx: -225.0, vy: 10.0, radius: 9.5, damage: 2.0, max_life: 2.0 })
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_BUBBLE, x: cx + 45.0, y: cy + 88.0, vx: -180.0, vy: -65.0, radius: 8.0, damage: 1.0, max_life: 2.0 })
 
         s.push_vfx(VFX_MUZZLE, cx - 102.0, cy + 6.0, 0.0, 0.0, -0.06, 1.20, 0.30, 1.0, 0.92, 0.55)
         s.push_vfx(VFX_DUST, cx - 190.0, cy + 28.0, 0.0, 0.0, 0.0, 1.15, 0.50, 1.0, 0.96, 0.88)
@@ -2038,8 +1999,8 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
         s.bugle_y0 = cy + 18.0
         s.bugle_x1 = cx + 205.0
         s.bugle_y1 = cy - 35.0
-        let _ = s.spawn_bullet_ex(false, BULLET_BUBBLE, cx + 80.0, cy - 68.0, -210.0, 20.0, 9.0, 1.0, 2.0, 0.0, false, 0, false, true)
-        let _ = s.spawn_bullet_ex(false, BULLET_SCOURGE, cx + 52.0, cy + 72.0, -195.0, -35.0, 9.0, 2.0, 2.0, 0.0, false, 0, false, true)
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_BUBBLE, x: cx + 80.0, y: cy - 68.0, vx: -210.0, vy: 20.0, radius: 9.0, damage: 1.0, max_life: 2.0, wall_piercing: true })
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: cx + 52.0, y: cy + 72.0, vx: -195.0, vy: -35.0, radius: 9.0, damage: 2.0, max_life: 2.0, wall_piercing: true })
         s.push_vfx(VFX_POP, cx + 165.0, cy - 78.0, 0.0, 0.0, 0.06, 1.15, 0.50, 1.0, 0.90, 0.45)
         s.push_decal(UV_DECAL_INK, cx + 155.0, cy + 12.0, 58.0, 0.3, 0.78)
         s.muzzle_light_t = 0.08
@@ -2102,10 +2063,10 @@ pub fn State.apply_shot_preset(mut s: State, shot_id: u32) {
             let a = 0.35 + arm.to_f32() * (gota.math.PI * 0.5)
             for tier in 0u32..2u32 {
                 let d = 115.0 + tier.to_f32() * 68.0
-                let _ = s.spawn_bullet(false, BULLET_SCOURGE, cx + 120.0 + gota.math.cosf(a) * d, cy - 18.0 + gota.math.sinf(a) * d, gota.math.cosf(a) * 190.0, gota.math.sinf(a) * 190.0, 9.0, 2.0, 2.5, 0.0, false, 0)
+                let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: cx + 120.0 + gota.math.cosf(a) * d, y: cy - 18.0 + gota.math.sinf(a) * d, vx: gota.math.cosf(a) * 190.0, vy: gota.math.sinf(a) * 190.0, radius: 9.0, damage: 2.0, max_life: 2.5 })
             }
         }
-        let _ = s.spawn_bullet_ex(true, BULLET_MARIGOLD, cx - 80.0, cy + 32.0, 820.0, -195.0, 8.5, 42.0, 1.0, 0.0, false, 0, true, false)
+        let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_MARIGOLD, x: cx - 80.0, y: cy + 32.0, vx: 820.0, vy: -195.0, radius: 8.5, damage: 42.0, max_life: 1.0, piercing: true })
         s.push_vfx(VFX_POP, cx + 45.0, cy - 92.0, 0.0, 0.0, 0.08, 1.25, 0.55, 1.0, 0.92, 0.80)
         s.push_decal(UV_DECAL_SCORCH, cx + 40.0, cy + 44.0, 92.0, 0.2, 0.85)
         s.blast_light_t = 0.14

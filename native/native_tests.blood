@@ -1,0 +1,115 @@
+namespace fibrin_native
+
+test "cli parser handles display audio shot frames dump-png and vsync flags" {
+    let args = [
+        "--display", "wayland",
+        "--audio", "null",
+        "--shot", "combat",
+        "--frames", "12",
+        "--dump-png", "build/out.png",
+        "--width", "1920",
+        "--height", "1080",
+    ]
+    let cfg = parse_cli(args)?
+    assert cfg.display is .Wayland
+    assert cfg.audio is .Null
+    assert cfg.shot == fibrin.SHOT_COMBAT
+    assert cfg.frames == 12u64
+    assert cfg.dump_png == "build/out.png"
+    assert cfg.width == 1920u32
+    assert cfg.height == 1080u32
+    assert !cfg.vsync
+}
+
+test "cli shot parser resolves all presets and rejects unknown names" {
+    assert parse_shot_name("title")? == fibrin.SHOT_TITLE
+    assert parse_shot_name("combat")? == fibrin.SHOT_COMBAT
+    assert parse_shot_name("floor2")? == fibrin.SHOT_FLOOR2
+    assert parse_shot_name("boss_finale")? == fibrin.SHOT_BOSS_FINALE
+    assert parse_shot_name("boss")? == fibrin.SHOT_BOSS_FINALE
+    assert parse_shot_name("shop")? == fibrin.SHOT_SHOP
+    assert parse_shot_name("bestiary")? == fibrin.SHOT_BESTIARY
+    assert parse_shot_name("summary")? == fibrin.SHOT_SUMMARY
+    assert parse_shot_name("settings")? == fibrin.SHOT_SETTINGS
+    let bad = try parse_shot_name("unknown_shot")
+    assert bad is .Err(_)
+}
+
+test "xdg save path honors XDG_STATE_HOME and falls back to HOME" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/tmp/fibrin-home")
+        match resolve_save_path() {
+            .Some(p) => assert p == "/tmp/fibrin-home/.local/state/fibrin/save.json"
+            .None => assert false
+        }
+        std.sys.Env.Test.set("XDG_STATE_HOME", "/tmp/fibrin-xdg")
+        match resolve_save_path() {
+            .Some(p) => assert p == "/tmp/fibrin-xdg/fibrin/save.json"
+            .None => assert false
+        }
+    }
+}
+
+test "save json encodes decodes and round-trips through temp file" {
+    provide { std.sys.Host } {
+        let orig = SaveData {
+            music_vol: 0.625f32
+            sfx_vol: 0.900f32
+            shake: false
+            grain: true
+            best_score: 18420
+        }
+        let path = "/tmp/fibrin-native-test-save/save.json"
+        write_save_file(path, orig)?
+        match load_save_file(path) {
+            .Some(loaded) => {
+                assert std.f32.abs(loaded.music_vol - orig.music_vol) < 0.002f32
+                assert std.f32.abs(loaded.sfx_vol - orig.sfx_vol) < 0.002f32
+                assert !loaded.shake
+                assert loaded.grain
+                assert loaded.best_score == 18420
+            }
+            .None => assert false
+        }
+        let _ = try std.sys.Fs.remove_os(std.path.OsPath.from_str(path))
+    }
+}
+
+test "mouse button and weapon digit key mappings match fibrin core" {
+    assert map_mouse_button(gota.window.MOUSE_LEFT) == 0u32
+    assert map_mouse_button(gota.window.MOUSE_MIDDLE) == 1u32
+    assert map_mouse_button(gota.window.MOUSE_RIGHT) == 2u32
+    assert map_weapon_digit_key(49u32) == 49u32
+    assert map_weapon_digit_key(54u32) == 54u32
+    assert map_weapon_digit_key(48u32) == 0u32
+    assert map_weapon_digit_key(55u32) == 0u32
+}
+
+test "in-process fibrin state emits valid render and audio command stream" {
+    let state = new_fibrin_state()
+    state.apply_shot_preset(fibrin.SHOT_COMBAT)
+    let cmd = Vec.filled<u32>(gota.render.CMD_CAPACITY.to_u64(), 0u32)
+    let data = Vec.filled<f32>(gota.render.DATA_CAPACITY.to_u64(), 0.0f32)
+    let written = state.step_frame(
+        0.0166667f32,
+        1920.0f32,
+        1080.0f32,
+        mut cmd.slice_mut(0u64, cmd.len()),
+        mut data.slice_mut(0u64, data.len()),
+    )
+    assert written > 10u32
+    assert state.mode == fibrin.MODE_PLAY
+}
+
+test "in-process soundtrack synth produces non-silent stereo 164 bpm loop" {
+    let clip = synthesize_soundtrack_clip(8000u32)
+    assert clip.sample_rate == 8000u32
+    let expected_frames = std.f64.floor(128.0 * (60.0 / 164.0) * 8000.0 + 0.5).to_u64()
+    assert clip.samples.len() == expected_frames * 2u64
+    let peak: f32 = 0.0f32
+    for i in 0u64..std.num.min(clip.samples.len(), 40000u64) {
+        let a = std.f32.abs(clip.samples[i])
+        if a > peak { peak = a }
+    }
+    assert peak > 0.25f32 && peak <= 1.0f32
+}

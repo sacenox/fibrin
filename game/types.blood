@@ -160,7 +160,6 @@ pub const EMPTY_ROOM_NODE: RoomNode = RoomNode {
 }
 
 @repr(C)
-@derive(Copy)
 pub struct Enemy {
     pub active: bool
     pub kind: u32
@@ -209,6 +208,25 @@ pub const EMPTY_ENEMY: Enemy = Enemy {
     possessed: false
     orbit_angle: 0.0
     lunge_timer: 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BulletSpec {
+    pub from_player: bool
+    pub kind: u32
+    pub x: f32
+    pub y: f32
+    pub vx: f32
+    pub vy: f32
+    pub radius: f32
+    pub damage: f32
+    pub max_life: f32
+    pub homing: f32 = 0.0
+    pub splits: bool = false
+    pub bounces: u32 = 0
+    pub piercing: bool = false
+    pub wall_piercing: bool = false
 }
 
 @repr(C)
@@ -444,7 +462,6 @@ pub const DEFAULT_SETTINGS: Settings = Settings {
 }
 
 @repr(C)
-@derive(Copy)
 pub struct Player {
     pub body: gota.physics.Body2D
     pub last_safe_x: f32

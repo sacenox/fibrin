@@ -145,9 +145,7 @@ pub fn step(
     s.step_frame(dt, width.to_f32(), height.to_f32(), mut cmd, mut data)
 }
 
-@export("fibrin_input_scancode")
-pub fn input_scancode(mut s: State, mask: u32, down: u32) {
-    let is_down = down != 0
+pub fn State.handle_scancode(mut s: State, mask: u32, is_down: bool) {
     if is_down && (mask & gota.input.KEY_Q) != 0 && (s.input.keys & gota.input.KEY_Q) == 0 {
         s.swap_queued = true
     }
@@ -158,9 +156,13 @@ pub fn input_scancode(mut s: State, mask: u32, down: u32) {
     s.input.on_scancode(mask, is_down)
 }
 
-@export("fibrin_input_key")
-pub fn input_key(mut s: State, code: u32, _mods: u32, down: u32, repeat: u32) {
-    if down == 0 || repeat != 0 || s.mode != MODE_PLAY { return }
+@export("fibrin_input_scancode")
+pub fn input_scancode(mut s: State, mask: u32, down: u32) {
+    s.handle_scancode(mask, down != 0)
+}
+
+pub fn State.handle_weapon_key(mut s: State, code: u32) {
+    if s.mode != MODE_PLAY { return }
     if code == 49 {
         s.player.primary_wpn = WPN_BLUNDERBUSS
         s.sync_weapon_scourge()
@@ -182,8 +184,13 @@ pub fn input_key(mut s: State, code: u32, _mods: u32, down: u32, repeat: u32) {
     }
 }
 
-@export("fibrin_input_pointer")
-pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel: f32) {
+@export("fibrin_input_key")
+pub fn input_key(mut s: State, code: u32, _mods: u32, down: u32, repeat: u32) {
+    if down == 0 || repeat != 0 { return }
+    s.handle_weapon_key(code)
+}
+
+pub fn State.handle_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel: f32) {
     if kind < 1 || kind > 4 { return }
     if ffi_is_finite(x) && ffi_is_finite(y) {
         s.ptr_x = gota.math.clampf(x, -10000.0, 20000.0)
@@ -208,6 +215,11 @@ pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel
     }
 }
 
+@export("fibrin_input_pointer")
+pub fn input_pointer(mut s: State, kind: u32, x: f32, y: f32, button: u32, wheel: f32) {
+    s.handle_pointer(kind, x, y, button, wheel)
+}
+
 @export("fibrin_input_gamepad")
 pub fn input_gamepad(
     mut s: State,
@@ -228,18 +240,30 @@ pub fn set_shot(mut s: State, shot_id: u32) {
     s.apply_shot_preset(shot_id)
 }
 
-@export("fibrin_load_save")
-pub fn load_save(mut s: State, music_vol: f32, sfx_vol: f32, shake: u32, grain: u32, best_score: i32) {
-    let mv = if music_vol == music_vol { gota.math.clampf(music_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.music_vol }
-    let sv = if sfx_vol == sfx_vol { gota.math.clampf(sfx_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.sfx_vol }
+pub fn State.apply_save(mut s: State, cfg: Settings, best_score: i32) {
+    let mv = if cfg.music_vol == cfg.music_vol { gota.math.clampf(cfg.music_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.music_vol }
+    let sv = if cfg.sfx_vol == cfg.sfx_vol { gota.math.clampf(cfg.sfx_vol, 0.0, 1.0) } else { DEFAULT_SETTINGS.sfx_vol }
     s.settings.music_vol = mv
     s.settings.sfx_vol = sv
-    s.settings.screen_shake = shake != 0
-    s.settings.vintage_grain = grain != 0
+    s.settings.screen_shake = cfg.screen_shake
+    s.settings.vintage_grain = cfg.vintage_grain
     if best_score > s.best_score {
         s.best_score = best_score
     }
     s.save_dirty = false
+}
+
+@export("fibrin_load_save")
+pub fn load_save(mut s: State, music_vol: f32, sfx_vol: f32, shake: u32, grain: u32, best_score: i32) {
+    s.apply_save(
+        Settings {
+            music_vol
+            sfx_vol
+            screen_shake: shake != 0
+            vintage_grain: grain != 0
+        },
+        best_score,
+    )
 }
 
 @export("fibrin_is_save_dirty")

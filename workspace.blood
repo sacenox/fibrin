@@ -1,0 +1,10 @@
+Workspace {
+    members: [
+        "game"
+        "native"
+        "native/vendor/gota/window"
+        "native/vendor/gota/gl"
+        "native/vendor/gota/audio_out"
+        "native/vendor/gota/native_host"
+    ]
+}

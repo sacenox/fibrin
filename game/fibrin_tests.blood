@@ -74,7 +74,12 @@ priv fn make_test_state() -> State {
         spatial: gota.physics.EMPTY_SPATIAL_HASH_2D
         decals: gota.sprite.EMPTY_DECAL_RING_2D
         batch: gota.sprite.EMPTY_SPRITE_BATCH
-        enemies: [EMPTY_ENEMY; 24]
+        enemies: [
+            EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY,
+            EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY,
+            EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY,
+            EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY, EMPTY_ENEMY,
+        ]
         bullets: [EMPTY_BULLET; 192]
         props: [EMPTY_PROP; 32]
         pickups: [EMPTY_PICKUP; 32]
@@ -85,6 +90,67 @@ priv fn make_test_state() -> State {
     }
     s.init()
     s
+}
+
+priv fn room_reachable_count(s: State) -> u32 {
+    let seen = [false; 12]
+    let queue = [0u32; 12]
+    let qh: u64 = 0
+    let qt: u64 = 0
+    if s.room_count == 0 { return 0 }
+    seen[0] = true
+    queue[qt] = 0
+    qt += 1
+    let visited: u32 = 0
+    while qh < qt {
+        let cur = queue[qh]
+        qh += 1
+        visited += 1
+        let r = s.rooms[cur.to_u64()]
+        for d in 0u32..4u32 {
+            let nb = r.doors[d.to_u64()]
+            if nb >= 0 && nb.to_u32() < s.room_count {
+                let nu = nb.to_u64()
+                if !seen[nu] {
+                    seen[nu] = true
+                    queue[qt] = nb.to_u32()
+                    qt += 1
+                }
+            }
+        }
+    }
+    visited
+}
+
+priv fn boss_reachable_without_treasure_or_secret(s: State) -> bool {
+    let seen = [false; 12]
+    let queue = [0u32; 12]
+    let qh: u64 = 0
+    let qt: u64 = 0
+    if s.room_count == 0 { return false }
+    seen[0] = true
+    queue[qt] = 0
+    qt += 1
+    while qh < qt {
+        let cur = queue[qh]
+        qh += 1
+        let r = s.rooms[cur.to_u64()]
+        if r.kind == ROOM_KIND_BOSS { return true }
+        for d in 0u32..4u32 {
+            if r.secret_dir == d.to_i32() && !r.secret_open { continue }
+            let nb = r.doors[d.to_u64()]
+            if nb < 0 || nb.to_u32() >= s.room_count { continue }
+            let nu = nb.to_u64()
+            if s.rooms[nu].kind == ROOM_KIND_TREASURE { continue }
+            if s.rooms[nu].kind == ROOM_KIND_SECRET { continue }
+            if !seen[nu] {
+                seen[nu] = true
+                queue[qt] = nb.to_u32()
+                qt += 1
+            }
+        }
+    }
+    false
 }
 
 test "state initializes on atrium parlor with full hearts and zero scourge" {
@@ -113,7 +179,7 @@ test "scourge clamps at ten scales multiplier and triggers collector hunt" {
 test "procedural floor 1 graph connects all eight required room types" {
     let s = make_test_state()
     assert s.room_count == 8
-    assert s.room_reachable_count() == 8
+    assert room_reachable_count(s) == 8
     let has_start = false
     let has_boss = false
     let has_shop = false
@@ -206,7 +272,7 @@ test "reflex mallet reflects enemy bullet at 2x damage and 1.8x speed with hitst
     s.player.aim_angle = 0.0
     let bx = s.player.body.x + 36.0
     let by = s.player.body.y
-    let idx = s.spawn_bullet(false, BULLET_CHERRY, bx, by, -200.0, 0.0, 8.0, 20.0, 2.0, 0.0, false, 0)
+    let idx = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: bx, y: by, vx: -200.0, vy: 0.0, radius: 8.0, damage: 20.0, max_life: 2.0 })
     assert idx >= 0
     assert s.fire_weapon()
     let b = s.bullets[idx.to_u64()]
@@ -247,7 +313,7 @@ test "spatialhash2d bullet hit kills enemy and unlocks combat room doors" {
     let eidx = s.spawn_enemy(ENEMY_GERM, 320.0, 220.0, false)
     assert eidx >= 0
     s.enemies[eidx.to_u64()].hp = 8.0
-    let _ = s.spawn_bullet(true, BULLET_MARIGOLD, 308.0, 220.0, 480.0, 0.0, 10.0, 15.0, 1.0, 0.0, false, 0)
+    let _ = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_MARIGOLD, x: 308.0, y: 220.0, vx: 480.0, vy: 0.0, radius: 10.0, damage: 15.0, max_life: 1.0 })
     for _ in 0u32..6u32 {
         s.step_fixed(SIM_DT)
     }
@@ -413,12 +479,12 @@ test "all three floors generate connected graphs with secret room on floor 2" {
     let s = make_test_state()
     assert s.floor == 1
     assert s.room_count == 8
-    assert s.room_reachable_count() == 8
+    assert room_reachable_count(s) == 8
 
     s.advance_to_next_floor()
     assert s.floor == 2
     assert s.room_count == 10
-    assert s.room_reachable_count() == 10
+    assert room_reachable_count(s) == 10
     let has_secret = false
     for i in 0u32..s.room_count {
         if s.rooms[i.to_u64()].kind == ROOM_KIND_SECRET { has_secret = true }
@@ -428,7 +494,7 @@ test "all three floors generate connected graphs with secret room on floor 2" {
     s.advance_to_next_floor()
     assert s.floor == 3
     assert s.room_count == 6
-    assert s.room_reachable_count() == 6
+    assert room_reachable_count(s) == 6
 }
 
 test "bomb blasts open floor 2 cracked secret room wall" {
@@ -694,7 +760,7 @@ test "120-seed 3-floor dungeon fuzzer verifies leaf treasure and zero boss softl
         s.init_run(seed * 7919 + 17)
         for fl in 1u32..=MAX_FLOORS {
             assert s.floor == fl
-            assert s.room_reachable_count() == s.room_count
+            assert room_reachable_count(s) == s.room_count
             for i in 0u32..s.room_count {
                 let rn = s.rooms[i.to_u64()]
                 for d in 0u32..4u32 {
@@ -707,7 +773,7 @@ test "120-seed 3-floor dungeon fuzzer verifies leaf treasure and zero boss softl
                     assert s.room_degree(i) == 1
                 }
             }
-            assert s.boss_reachable_without_treasure_or_secret()
+            assert boss_reachable_without_treasure_or_secret(s)
             if fl < MAX_FLOORS {
                 s.advance_to_next_floor()
             }
@@ -874,7 +940,7 @@ test "don clot jump-slam emits dual rings and homing skull splits into 8-way rin
     s.clear_room_entities()
     s.player.body.x = 180.0
     s.player.body.y = 180.0
-    let _ = s.spawn_bullet(false, BULLET_SCOURGE, 450.0, 300.0, 120.0, 0.0, 9.0, 2.0, 0.02, 2.0, true, 0)
+    let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_SCOURGE, x: 450.0, y: 300.0, vx: 120.0, vy: 0.0, radius: 9.0, damage: 2.0, max_life: 0.02, homing: 2.0, splits: true })
     for _ in 0u32..6u32 {
         s.step_fixed(SIM_DT)
     }
@@ -1011,9 +1077,9 @@ test "reserved player bullet slots per-weapon scourge and casing ring overwrite 
     s.mode = MODE_PLAY
     s.clear_room_entities()
     for _ in 0u64..MAX_BULLETS {
-        let _ = s.spawn_bullet(false, BULLET_CHERRY, 200.0, 200.0, 10.0, 0.0, 6.0, 1.0, 5.0, 0.0, false, 0)
+        let _ = s.spawn_bullet(BulletSpec { from_player: false, kind: BULLET_CHERRY, x: 200.0, y: 200.0, vx: 10.0, vy: 0.0, radius: 6.0, damage: 1.0, max_life: 5.0 })
     }
-    let pslot = s.spawn_bullet(true, BULLET_MARIGOLD, 300.0, 300.0, 400.0, 0.0, 6.0, 10.0, 1.0, 0.0, false, 0)
+    let pslot = s.spawn_bullet(BulletSpec { from_player: true, kind: BULLET_MARIGOLD, x: 300.0, y: 300.0, vx: 400.0, vy: 0.0, radius: 6.0, damage: 10.0, max_life: 1.0 })
     assert pslot >= 0 && pslot < PLAYER_BULLET_RESERVED.to_i32()
 
     s.player.primary_wpn = WPN_BLUNDERBUSS
