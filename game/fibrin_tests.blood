@@ -1080,3 +1080,63 @@ test "step_frame emits CMD_AUDIO_MUTE synced to sound mute toggle" {
     }
     assert found_mute
 }
+
+priv fn uv_valid(uv: SpriteUv) -> bool {
+    uv.u0 >= 0.0 && uv.u0 < uv.u1 && uv.u1 <= 1.0 && uv.v0 >= 0.0 && uv.v0 < uv.v1 && uv.v1 <= 1.0 && uv.aspect > 0.0
+}
+
+test "v3 2048 atlases and dedicated TEX_TITLE_SHERIFF UVs are valid and emitted on title" {
+    assert TEX_TITLE_SHERIFF == 8
+    assert UV_TITLE_SHERIFF.tex == TEX_TITLE_SHERIFF
+    assert UV_TITLE_SHERIFF.norm == TEX_NONE
+    assert UV_TITLE_SHERIFF.u0 == 0.0 && UV_TITLE_SHERIFF.v0 == 0.0
+    assert UV_TITLE_SHERIFF.u1 == 1.0 && UV_TITLE_SHERIFF.v1 == 1.0
+    assert gota.math.absf(UV_TITLE_SHERIFF.aspect - 1.0) < 0.0001
+    assert gota.math.absf(gota.sprite.half_texel_inset(2048.0) - (0.5 / 2048.0)) < 0.00001
+
+    let samples = [
+        UV_SHERIFF_IDLE, UV_SHERIFF_RUN_A, UV_SHERIFF_RUN_B, UV_SHERIFF_ROLL,
+        UV_GERM_IDLE, UV_OCTOPUS_IDLE, UV_THUG_IDLE, UV_PHONOGRAPH_IDLE,
+        UV_DON_CLOT_IDLE, UV_COLLECTOR_IDLE,
+        UV_WPN_BLUNDERBUSS, UV_WPN_SIPHON, UV_WPN_TOMMY, UV_WPN_SYRINGE, UV_WPN_BUGLE, UV_WPN_MALLET,
+        UV_PROP_RBC_CUSHION, UV_PROP_PLASMA_CRATE, UV_PROP_NITRO_KEG, UV_PROP_DICE_SHRINE,
+        UV_NPC_SHOPKEEPER, UV_PROP_SCOURGE_PEDESTAL,
+        UV_TILE_FLOOR_0, UV_TILE_FLOOR_1, UV_TILE_FLOOR_2, UV_TILE_PLASMA_PUDDLE,
+        UV_TILE_WALL_H, UV_TILE_WALL_V, UV_TILE_WALL_CORNER, UV_TILE_CHASM,
+        UV_DOOR_OPEN, UV_DOOR_LOCKED, UV_DOOR_BOSS, UV_DOOR_TREASURE,
+        UV_DECOR_PIPE, UV_DECOR_GAUGE, UV_DECOR_LANTERN, UV_DECOR_SIGIL,
+        UV_BULLET_MARIGOLD, UV_BULLET_BUBBLE, UV_BULLET_CHERRY, UV_BULLET_SCOURGE,
+        UV_VFX_POP, UV_VFX_MUZZLE, UV_VFX_DUST_RING, UV_VFX_SHELL_SPARK,
+        UV_DECAL_BLOOD, UV_DECAL_PLASMA, UV_DECAL_SCORCH, UV_DECAL_INK,
+        UV_UI_PARCHMENT_9, UV_UI_BRASS_9, UV_UI_SHERIFF_PORTRAIT, UV_UI_BOMB_ICON,
+    ]
+    for i in 0u64..54u64 {
+        assert uv_valid(samples[i])
+    }
+    assert UV_TILE_FLOOR_2.aspect > 1.05
+    assert UV_TILE_PLASMA_PUDDLE.aspect > 1.20
+    assert gota.math.absf(UV_DECOR_SIGIL.aspect - 1.0) < 0.001
+
+    let s = make_test_state()
+    s.mode = MODE_TITLE
+    let cmd = [0u32; 4096]
+    let data = [0.0f32; 65536]
+    let n = s.step_frame(SIM_DT, 1920.0, 1080.0, mut cmd, mut data)
+    let found_title_sheriff = false
+    let i: u64 = 0
+    while i + 2 < n.to_u64() {
+        let op = cmd[i]
+        let argc = cmd[i + 1].to_u64()
+        if op == gota.render.CMD_UI_SPRITES && argc >= 4 && cmd[i + 2] == TEX_TITLE_SHERIFF.to_u32() {
+            let off = cmd[i + 5].to_u64()
+            let w = data[off + 2]
+            let h = data[off + 3]
+            assert w > 400.0
+            assert gota.math.absf(w - h) < 0.01
+            found_title_sheriff = true
+            break
+        }
+        i += 2 + argc
+    }
+    assert found_title_sheriff
+}

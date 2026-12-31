@@ -854,7 +854,7 @@ priv fn State.emit_world_2d(
 
     s.batch.clear()
 
-    let tile_inset = gota.sprite.half_texel_inset(1024.0)
+    let tile_inset = gota.sprite.half_texel_inset(2048.0)
     let floor_sk = gota.sprite.sort_key_layer_y(0, 0.0)
     let vein_sk = gota.sprite.sort_key_layer_y(1, -30.0)
     let puddle_sk = gota.sprite.sort_key_layer_y(1, -20.0)
@@ -876,9 +876,13 @@ priv fn State.emit_world_2d(
                 }
                 push_tile_cell(mut s.batch, base_uv, tx, ty, tile_inset, fl_r, fl_g, fl_b, 1.0, gota.sprite.SPRITE_FLAG_NONE, floor_sk)
                 if tid == 3 {
-                    push_tile_cell(mut s.batch, UV_TILE_FLOOR_2, tx, ty, tile_inset, fl_r, fl_g, fl_b, 0.90, gota.sprite.SPRITE_FLAG_NONE, vein_sk)
+                    let vw = TILE_SIZE * 1.02
+                    let vh = vw / UV_TILE_FLOOR_2.aspect
+                    push_tile_overlay(mut s.batch, UV_TILE_FLOOR_2, wx, wy, vw, vh, tile_inset, fl_r, fl_g, fl_b, 0.92, gota.sprite.SPRITE_FLAG_NONE, vein_sk)
                 } else if tid == 4 {
-                    push_tile_overlay(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, TILE_SIZE * 1.12, TILE_SIZE * 1.12, tile_inset, 0.94, 1.0, 1.0, 0.92, gota.sprite.SPRITE_FLAG_NONE, puddle_sk)
+                    let pw = TILE_SIZE * 1.18
+                    let ph = pw / UV_TILE_PLASMA_PUDDLE.aspect
+                    push_tile_overlay(mut s.batch, UV_TILE_PLASMA_PUDDLE, wx, wy, pw, ph, tile_inset, 0.94, 1.0, 1.0, 0.94, gota.sprite.SPRITE_FLAG_NONE, puddle_sk)
                 }
             }
         }
@@ -1679,11 +1683,10 @@ priv fn State.emit_title_ui(
     let (left_col, right_col) = main_area.split_left(main_area.w * 0.44, 18.0 * sc)
 
     let bob = gota.math.sinf(s.elapsed * 3.2) * 6.0 * sc
-    let hero_h = gota.math.minf(left_col.h * 0.86, 340.0 * sc)
-    let hero_w = hero_h * UV_SHERIFF_IDLE.aspect
-    let hx = left_col.x + (left_col.w - hero_w) * 0.5
-    let hy = left_col.y + (left_col.h - hero_h) * 0.5 + bob
-    ui_draw_uv(mut w, mut cmd, mut data, UV_SHERIFF_IDLE, hx, hy, hero_w, hero_h, 1.0, 1.0, 1.0, 1.0)
+    let hero_sz = gota.math.minf(left_col.h * 0.90, gota.math.minf(left_col.w * 0.96, 380.0 * sc))
+    let hx = left_col.x + (left_col.w - hero_sz) * 0.5
+    let hy = left_col.y + (left_col.h - hero_sz) * 0.5 + bob
+    ui_draw_uv(mut w, mut cmd, mut data, UV_TITLE_SHERIFF, hx, hy, hero_sz, hero_sz, 1.0, 1.0, 1.0, 1.0)
 
     let right_pad = right_col.inset_xy(10.0 * sc, 8.0 * sc)
     let banner_h = 144.0 * sc

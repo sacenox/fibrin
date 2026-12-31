@@ -22,6 +22,7 @@ const TEXTURES = [
   { id: 5, url: 'textures/tiles_env.png' },
   { id: 6, url: 'textures/tiles_env_normal.png', normal: true },
   { id: 7, url: 'textures/vfx_ui.png' },
+  { id: 8, url: 'textures/title_sheriff.png' },
 ];
 
 const AUDIO_CUES = [
