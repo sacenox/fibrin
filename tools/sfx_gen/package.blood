@@ -1,0 +1,7 @@
+Package {
+    name: "sfx_gen"
+    src: "."
+    entry: "sfx_gen.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: [.Fs, .Env, .Stdio]
+}

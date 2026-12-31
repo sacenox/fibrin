@@ -1,0 +1,613 @@
+namespace music_gen
+
+pub const SAMPLE_RATE: f64 = 44100.0
+pub const TAU: f64 = 6.283185307179586
+pub const BPM: f64 = 164.0
+pub const BEAT_SEC: f64 = 60.0 / BPM
+pub const BARS: u64 = 32
+pub const TOTAL_BEATS: f64 = 128.0
+pub const SWING: f64 = 0.65
+pub const FILE_MODE: u32 = 0o644
+
+priv fn midi_hz(note: f64) -> f64 {
+    440.0 * std.f64.pow(2.0, (note - 69.0) / 12.0)
+}
+
+priv fn next_rand(mut rng: u64) -> f64 {
+    let x = rng
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    if x == 0u64 { x = 0x9E37_79B9_7F4A_7C15u64 }
+    rng = x
+    let v = ((x >> 33) & 0x7FFFFFFFu64).to_f64() / 1073741823.5
+    v - 1.0
+}
+
+priv fn add_stereo_wrapped(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    start_sample: u64,
+    sample_idx: u64,
+    val: f64,
+    pan: f64,
+) {
+    let idx = (start_sample + sample_idx) % total
+    let lg = 0.5 * (1.0 - pan)
+    let rg = 0.5 * (1.0 + pan)
+    left[idx] = left[idx] + val * lg
+    right[idx] = right[idx] + val * rg
+}
+
+priv fn synth_bass_note(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    midi: f64,
+    dur_beats: f64,
+    gain: f64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let dur_sec = dur_beats * BEAT_SEC
+    let n = std.f64.floor((dur_sec + 0.08) * SAMPLE_RATE).to_u64()
+    let freq = midi_hz(midi)
+    let phase: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let f_inst = freq * (1.0 + 0.035 * std.f64.exp(-t * 52.0))
+        phase += TAU * f_inst / SAMPLE_RATE
+        let attack = if t < 0.006 { t / 0.006 } else { 1.0 }
+        let release = if t > dur_sec { std.f64.exp(-(t - dur_sec) * 32.0) } else { 1.0 }
+        let body = std.f64.exp(-t * 4.2)
+        let pluck = std.f64.exp(-t * 36.0)
+        let sig = (std.f64.sin(phase) * 0.72
+            + std.f64.sin(phase * 2.0) * 0.24 * std.f64.exp(-t * 2.5)
+            + std.f64.sin(phase * 3.0) * 0.09 * pluck
+            + std.f64.sin(phase * 4.0) * 0.04 * pluck) * attack * body * release
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, -0.14)
+    }
+}
+
+priv fn synth_piano_note(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    midi: f64,
+    dur_beats: f64,
+    gain: f64,
+    pan: f64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let dur_sec = dur_beats * BEAT_SEC
+    let n = std.f64.floor((dur_sec + 0.14) * SAMPLE_RATE).to_u64()
+    let f1 = midi_hz(midi)
+    let f2 = f1 * 1.0018
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let att = if t < 0.003 { t / 0.003 } else { 1.0 }
+        let rel = if t > dur_sec { std.f64.exp(-(t - dur_sec) * 24.0) } else { 1.0 }
+        let env = std.f64.exp(-t * 5.6) * att * rel
+        let bright = std.f64.exp(-t * 16.0)
+        let w1 = TAU * f1 * t
+        let w2 = TAU * f2 * t
+        let sig = (0.48 * (std.f64.sin(w1) + std.f64.sin(w2))
+            + 0.22 * std.f64.sin(w1 * 2.0) * (0.4 + 0.6 * bright)
+            + 0.13 * std.f64.sin(w2 * 3.0) * bright
+            + 0.07 * std.f64.sin(w1 * 4.0) * bright
+            + 0.04 * std.f64.sin(w1 * 5.0) * std.f64.exp(-t * 32.0)) * env
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, pan)
+    }
+}
+
+priv fn synth_brass_note(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    midi: f64,
+    dur_beats: f64,
+    gain: f64,
+    pan: f64,
+    scoop: f64,
+    muted: bool,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let dur_sec = dur_beats * BEAT_SEC
+    let n = std.f64.floor((dur_sec + 0.06) * SAMPLE_RATE).to_u64()
+    let base_f = midi_hz(midi)
+    let phase: f64 = 0.0
+    let lp1: f64 = 0.0
+    let lp2: f64 = 0.0
+    let bp_prev: f64 = 0.0
+    let lp_a = if muted { 0.34 } else { 0.28 }
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let bend = 1.0 - scoop * std.f64.exp(-t * 28.0)
+        let vib_depth = if t > 0.12 { 0.0045 * std.f64.min((t - 0.12) * 5.0, 1.0) } else { 0.0 }
+        let vib = 1.0 + vib_depth * std.f64.sin(TAU * 5.8 * t)
+        let f_inst = base_f * bend * vib
+        phase += TAU * f_inst / SAMPLE_RATE
+
+        let att = if t < 0.022 { t / 0.022 } else { 1.0 }
+        let rel = if t > dur_sec { std.f64.exp(-(t - dur_sec) * 42.0) } else { 1.0 }
+        let swell = 0.82 + 0.18 * std.f64.exp(-t * 8.0)
+
+        let raw = std.f64.sin(phase) * 0.50
+            + std.f64.sin(phase * 2.0) * 0.44
+            + std.f64.sin(phase * 3.0) * 0.36
+            + std.f64.sin(phase * 4.0) * 0.25
+            + std.f64.sin(phase * 5.0) * 0.16
+            + std.f64.sin(phase * 6.0) * 0.10
+            + std.f64.sin(phase * 7.0) * 0.06
+        lp1 += lp_a * (raw - lp1)
+        lp2 += lp_a * (lp1 - lp2)
+        let nasal = lp1 - bp_prev * 0.65
+        bp_prev = lp1
+        let shaped = if muted { lp2 * 0.58 + nasal * 0.55 } else { lp2 * 0.88 + nasal * 0.22 }
+        let sig = shaped * att * swell * rel
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, pan)
+    }
+}
+
+priv fn synth_ride(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    gain: f64,
+    accent: bool,
+    mut rng: u64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let dur = if accent { 0.26 } else { 0.16 }
+    let n = std.f64.floor(dur * SAMPLE_RATE).to_u64()
+    let hp_prev: f64 = 0.0
+    let hp_out: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let noise = next_rand(mut rng)
+        hp_out = 0.82 * (hp_out + noise - hp_prev)
+        hp_prev = noise
+        let ring = std.f64.sin(TAU * 3140.0 * t) * 0.28
+            + std.f64.sin(TAU * 4890.0 * t) * 0.22
+            + std.f64.sin(TAU * 6310.0 * t) * 0.18
+            + std.f64.sin(TAU * 8120.0 * t) * 0.12
+        let decay = if accent { std.f64.exp(-t * 14.0) } else { std.f64.exp(-t * 24.0) }
+        let ping = std.f64.exp(-t * 68.0) * std.f64.sin(TAU * 2280.0 * t) * 0.35
+        let sig = (hp_out * 0.55 + ring * 0.45) * decay + ping
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, 0.30)
+    }
+}
+
+priv fn synth_hihat_chick(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    gain: f64,
+    mut rng: u64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let n = std.f64.floor(0.055 * SAMPLE_RATE).to_u64()
+    let hp_prev: f64 = 0.0
+    let hp_out: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let noise = next_rand(mut rng)
+        hp_out = 0.88 * (hp_out + noise - hp_prev)
+        hp_prev = noise
+        let sig = hp_out * std.f64.exp(-t * 72.0)
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, 0.20)
+    }
+}
+
+priv fn synth_snare_brush(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    gain: f64,
+    hard: bool,
+    mut rng: u64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let dur = if hard { 0.14 } else { 0.10 }
+    let n = std.f64.floor(dur * SAMPLE_RATE).to_u64()
+    let lp: f64 = 0.0
+    let hp_prev: f64 = 0.0
+    let hp_out: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let noise = next_rand(mut rng)
+        hp_out = 0.72 * (hp_out + noise - hp_prev)
+        hp_prev = noise
+        lp += 0.42 * (hp_out - lp)
+        let body = if hard {
+            std.f64.sin(TAU * (195.0 + 75.0 * std.f64.exp(-t * 60.0)) * t) * std.f64.exp(-t * 28.0) * 0.48
+        } else {
+            0.0
+        }
+        let env = if hard { std.f64.exp(-t * 26.0) } else { std.f64.exp(-t * 34.0) }
+        let sig = lp * env * 0.72 + body
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, -0.10)
+    }
+}
+
+priv fn synth_kick(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    gain: f64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let n = std.f64.floor(0.18 * SAMPLE_RATE).to_u64()
+    let phase: f64 = 0.0
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let f = 58.0 + 82.0 * std.f64.exp(-t * 38.0)
+        phase += TAU * f / SAMPLE_RATE
+        let sig = std.f64.sin(phase) * std.f64.exp(-t * 18.0)
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, 0.0)
+    }
+}
+
+priv fn synth_woodblock(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    beat_pos: f64,
+    freq: f64,
+    gain: f64,
+) {
+    let start = std.f64.floor(beat_pos * BEAT_SEC * SAMPLE_RATE).to_u64()
+    let n = std.f64.floor(0.08 * SAMPLE_RATE).to_u64()
+    for i in 0u64..n {
+        let t = i.to_f64() / SAMPLE_RATE
+        let sig = (std.f64.sin(TAU * freq * t) * 0.72
+            + std.f64.sin(TAU * freq * 2.58 * t) * 0.28 * std.f64.exp(-t * 95.0)) * std.f64.exp(-t * 48.0)
+        add_stereo_wrapped(mut left, mut right, total, start, i, sig * gain, 0.22)
+    }
+}
+
+priv fn bar_chord_id(bar: u64) -> u32 {
+    if bar == 0 || bar == 4 || bar == 8 || bar == 11 || bar == 24 || bar == 28 { 0 }
+    else if bar == 1 || bar == 5 || bar == 12 || bar == 18 || bar == 19 || bar == 25 { 1 }
+    else if bar == 2 || bar == 6 || bar == 14 || bar == 26 || bar == 30 { 2 }
+    else if bar == 3 || bar == 7 || bar == 15 || bar == 22 || bar == 23 || bar == 27 || bar == 31 { 3 }
+    else if bar == 9 || bar == 29 { 4 }
+    else if bar == 10 { 5 }
+    else if bar == 13 || bar == 20 || bar == 21 { 6 }
+    else { 7 }
+}
+
+priv fn chord_bass_walk(cid: u32, beat: u64) -> f64 {
+    if cid == 0 {
+        if beat == 0 { 41.0 } else if beat == 1 { 45.0 } else if beat == 2 { 48.0 } else { 49.0 }
+    } else if cid == 1 {
+        if beat == 0 { 50.0 } else if beat == 1 { 48.0 } else if beat == 2 { 45.0 } else { 44.0 }
+    } else if cid == 2 {
+        if beat == 0 { 43.0 } else if beat == 1 { 46.0 } else if beat == 2 { 50.0 } else { 49.0 }
+    } else if cid == 3 {
+        if beat == 0 { 48.0 } else if beat == 1 { 46.0 } else if beat == 2 { 45.0 } else { 43.0 }
+    } else if cid == 4 {
+        if beat == 0 { 46.0 } else if beat == 1 { 50.0 } else if beat == 2 { 53.0 } else { 46.0 }
+    } else if cid == 5 {
+        if beat == 0 { 47.0 } else if beat == 1 { 50.0 } else if beat == 2 { 53.0 } else { 52.0 }
+    } else if cid == 6 {
+        if beat == 0 { 43.0 } else if beat == 1 { 47.0 } else if beat == 2 { 50.0 } else { 49.0 }
+    } else {
+        if beat == 0 { 45.0 } else if beat == 1 { 49.0 } else if beat == 2 { 52.0 } else { 51.0 }
+    }
+}
+
+priv fn chord_piano_voicing(cid: u32) -> (f64, f64, f64, f64, f64) {
+    if cid == 0 { (53.0, 57.0, 60.0, 62.0, 65.0) }
+    else if cid == 1 { (50.0, 54.0, 57.0, 60.0, 62.0) }
+    else if cid == 2 { (55.0, 58.0, 62.0, 65.0, 69.0) }
+    else if cid == 3 { (48.0, 52.0, 55.0, 58.0, 62.0) }
+    else if cid == 4 { (46.0, 50.0, 53.0, 56.0, 60.0) }
+    else if cid == 5 { (47.0, 50.0, 53.0, 56.0, 62.0) }
+    else if cid == 6 { (55.0, 59.0, 62.0, 65.0, 69.0) }
+    else { (57.0, 61.0, 64.0, 67.0, 71.0) }
+}
+
+priv fn write_u16_le(mut out: Vec<u8>, v: u16) {
+    out.push((v & 0xFFu16).to_u8())
+    out.push(((v >> 8) & 0xFFu16).to_u8())
+}
+
+priv fn write_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 0xFFu32).to_u8())
+    out.push(((v >> 8) & 0xFFu32).to_u8())
+    out.push(((v >> 16) & 0xFFu32).to_u8())
+    out.push(((v >> 24) & 0xFFu32).to_u8())
+}
+
+priv fn write_ascii(mut out: Vec<u8>, s: str) {
+    for i in 0u64..s.len() {
+        out.push(s.byte(i))
+    }
+}
+
+priv fn write_wav_stereo(path: str, left: [f64], right: [f64]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = left.len()
+    let data_bytes = (n * 4).to_u32()
+    let out: Vec<u8> = []
+    write_ascii(mut out, "RIFF")
+    write_u32_le(mut out, 36u32 + data_bytes)
+    write_ascii(mut out, "WAVE")
+    write_ascii(mut out, "fmt ")
+    write_u32_le(mut out, 16u32)
+    write_u16_le(mut out, 1u16)
+    write_u16_le(mut out, 2u16)
+    write_u32_le(mut out, 44100u32)
+    write_u32_le(mut out, 44100u32 * 4u32)
+    write_u16_le(mut out, 4u16)
+    write_u16_le(mut out, 16u16)
+    write_ascii(mut out, "data")
+    write_u32_le(mut out, data_bytes)
+    for i in 0u64..n {
+        let sl = std.f64.clamp(left[i], -0.99, 0.99)
+        let sr = std.f64.clamp(right[i], -0.99, 0.99)
+        let il = std.f64.floor(sl * 32767.0 + 0.5).to_i32()
+        let ir = std.f64.floor(sr * 32767.0 + 0.5).to_i32()
+        let ul = (il & 0xFFFF).to_u16()
+        let ur = (ir & 0xFFFF).to_u16()
+        write_u16_le(mut out, ul)
+        write_u16_le(mut out, ur)
+    }
+    let tmp = std.path.OsPath.from_str("$path.tmp")
+    if std.sys.Fs.exists_os(tmp)? {
+        std.sys.Fs.remove_os(tmp)?
+    }
+    let fd = std.sys.Fs.open_mode_os(tmp, .Truncate, FILE_MODE)?
+    let w = try {
+        std.sys.Fs.write_all(fd, out.view_of())?
+    }
+    let c = try {
+        std.sys.Fs.close(move fd)?
+    }
+    w?
+    c?
+    std.sys.Fs.rename_os(tmp, std.path.OsPath.from_str(path))?
+}
+
+priv fn render_phrase_a(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    bar0: f64,
+    shout: bool,
+) {
+    let lead_g = if shout { 0.25 } else { 0.21 }
+    let harm_g = if shout { 0.16 } else { 0.10 }
+    let muted = !shout
+
+    synth_brass_note(mut left, mut right, total, bar0 + 0.0, 69.0, 0.55, lead_g, 0.16, 0.05, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 0.65, 72.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 1.0, 74.0, 0.85, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 2.0, 72.0, 0.45, lead_g * 0.9, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 2.65, 69.0, 0.35, lead_g * 0.95, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 3.0, 65.0, 0.70, lead_g, 0.16, 0.04, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 4.0, 66.0, 0.50, lead_g, 0.16, 0.06, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 4.65, 69.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 5.0, 72.0, 1.35, lead_g * 1.05, 0.16, 0.05, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 6.65, 69.0, 0.35, lead_g * 0.88, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 7.0, 66.0, 0.65, lead_g * 0.92, 0.16, 0.03, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 8.0, 67.0, 0.55, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 8.65, 70.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 9.0, 74.0, 0.85, lead_g, 0.16, 0.05, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 10.0, 72.0, 0.45, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 10.65, 70.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 11.0, 69.0, 0.70, lead_g, 0.16, 0.04, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 12.0, 72.0, 0.55, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 12.65, 70.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 13.0, 69.0, 0.55, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 13.65, 67.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 14.0, 64.0, 1.35, lead_g, 0.16, 0.05, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 16.0, 69.0, 0.55, lead_g, 0.16, 0.05, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 16.65, 72.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 17.0, 77.0, 0.90, lead_g * 1.08, 0.16, 0.06, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 18.0, 74.0, 0.45, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 18.65, 72.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 19.0, 69.0, 0.70, lead_g, 0.16, 0.04, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 20.0, 74.0, 0.60, lead_g, 0.16, 0.06, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 20.65, 72.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 21.0, 70.0, 0.90, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 22.0, 68.0, 0.50, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 22.65, 69.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 23.0, 72.0, 0.75, lead_g, 0.16, 0.04, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 24.0, 70.0, 0.55, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 24.65, 69.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 25.0, 67.0, 0.85, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 26.0, 65.0, 0.50, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 26.65, 67.0, 0.35, lead_g, 0.16, 0.02, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 27.0, 69.0, 0.65, lead_g, 0.16, 0.03, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 28.0, 67.0, 0.50, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 28.65, 69.0, 0.35, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 29.0, 70.0, 0.55, lead_g, 0.16, 0.03, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 29.65, 72.0, 0.35, lead_g, 0.16, 0.04, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 30.0, 74.0, 0.70, lead_g, 0.16, 0.05, muted)
+    synth_brass_note(mut left, mut right, total, bar0 + 31.0, 72.0, 0.65, lead_g, 0.16, 0.03, muted)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 1.0, 65.0, 0.70, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 5.0, 66.0, 1.10, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 9.0, 67.0, 0.70, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 14.0, 58.0, 1.10, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 17.0, 69.0, 0.75, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 21.0, 62.0, 0.80, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 25.0, 62.0, 0.75, harm_g, -0.22, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 30.0, 67.0, 0.65, harm_g, -0.22, 0.03, false)
+}
+
+priv fn render_bridge(
+    mut left: Vec<f64>,
+    mut right: Vec<f64>,
+    total: u64,
+    bar0: f64,
+) {
+    let lg = 0.23
+    let hg = 0.14
+    synth_brass_note(mut left, mut right, total, bar0 + 0.0, 73.0, 1.25, lg, 0.18, 0.06, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 1.65, 76.0, 0.35, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 2.0, 79.0, 0.85, lg * 1.05, 0.18, 0.05, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 3.0, 76.0, 0.70, lg, 0.18, 0.02, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 4.0, 73.0, 0.55, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 4.65, 71.0, 0.35, lg, 0.18, 0.02, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 5.0, 69.0, 1.40, lg, 0.18, 0.04, false)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 8.0, 74.0, 1.25, lg, 0.18, 0.06, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 9.65, 76.0, 0.35, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 10.0, 78.0, 0.85, lg * 1.05, 0.18, 0.05, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 11.0, 74.0, 0.70, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 12.0, 72.0, 0.55, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 12.65, 69.0, 0.35, lg, 0.18, 0.02, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 13.0, 74.0, 1.40, lg, 0.18, 0.05, false)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 16.0, 71.0, 0.60, lg, 0.18, 0.05, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 16.65, 74.0, 0.35, lg, 0.18, 0.03, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 17.0, 77.0, 0.90, lg * 1.05, 0.18, 0.05, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 18.0, 74.0, 0.55, lg, 0.18, 0.02, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 18.65, 71.0, 0.35, lg, 0.18, 0.02, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 19.0, 67.0, 0.85, lg, 0.18, 0.03, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 20.65, 71.0, 0.35, lg, 0.18, 0.03, true)
+    synth_brass_note(mut left, mut right, total, bar0 + 21.0, 74.0, 1.35, lg, 0.18, 0.04, true)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 24.0, 72.0, 0.55, lg, 0.18, 0.04, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 24.65, 74.0, 0.35, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 25.0, 76.0, 0.65, lg, 0.18, 0.04, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 26.0, 74.0, 0.55, lg, 0.18, 0.02, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 26.65, 72.0, 0.35, lg, 0.18, 0.02, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 27.0, 70.0, 0.70, lg, 0.18, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 28.0, 72.0, 0.65, lg * 1.05, 0.18, 0.05, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 29.0, 74.0, 0.65, lg * 1.08, 0.18, 0.05, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 30.0, 76.0, 0.70, lg * 1.12, 0.18, 0.06, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 31.0, 77.0, 0.70, lg * 1.15, 0.18, 0.06, false)
+
+    synth_brass_note(mut left, mut right, total, bar0 + 0.0, 67.0, 1.25, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 8.0, 66.0, 1.25, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 16.0, 65.0, 1.10, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 28.0, 64.0, 0.65, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 29.0, 67.0, 0.65, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 30.0, 70.0, 0.70, hg, -0.20, 0.03, false)
+    synth_brass_note(mut left, mut right, total, bar0 + 31.0, 72.0, 0.70, hg, -0.20, 0.03, false)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let out_wav = if args.len() > 0 { args[0].clone() } else { "build/soundtrack.wav" }
+        let total = std.f64.floor(TOTAL_BEATS * BEAT_SEC * SAMPLE_RATE + 0.5).to_u64()
+        let left = Vec.filled<f64>(total, 0.0)
+        let right = Vec.filled<f64>(total, 0.0)
+        let rng: u64 = 0x1930_F1B2_CAFE_7777u64
+
+        for bar in 0u64..BARS {
+            let b0 = (bar * 4).to_f64()
+            let cid = bar_chord_id(bar)
+            let is_shout = bar >= 24
+            let is_bridge = bar >= 16 && bar < 24
+
+            for beat in 0u64..4u64 {
+                let bass_n = chord_bass_walk(cid, beat)
+                synth_bass_note(mut left, mut right, total, b0 + beat.to_f64(), bass_n, 0.88, 0.34)
+            }
+
+            let (p0, p1, p2, p3, p4) = chord_piano_voicing(cid)
+            synth_piano_note(mut left, mut right, total, b0 + 0.0, p0 - 12.0, 0.45, 0.13, -0.32)
+            synth_piano_note(mut left, mut right, total, b0 + 2.0, p2 - 12.0, 0.45, 0.12, -0.30)
+
+            let stab_g = if is_shout { 0.088 } else { 0.072 }
+            synth_piano_note(mut left, mut right, total, b0 + 1.0, p1, 0.42, stab_g, -0.26)
+            synth_piano_note(mut left, mut right, total, b0 + 1.0, p2, 0.42, stab_g, -0.24)
+            synth_piano_note(mut left, mut right, total, b0 + 1.0, p3, 0.42, stab_g, -0.22)
+            synth_piano_note(mut left, mut right, total, b0 + 1.0, p4, 0.42, stab_g * 0.85, -0.20)
+
+            synth_piano_note(mut left, mut right, total, b0 + 3.0, p1, 0.42, stab_g, -0.26)
+            synth_piano_note(mut left, mut right, total, b0 + 3.0, p2, 0.42, stab_g, -0.24)
+            synth_piano_note(mut left, mut right, total, b0 + 3.0, p3, 0.42, stab_g, -0.22)
+            synth_piano_note(mut left, mut right, total, b0 + 3.0, p4, 0.42, stab_g * 0.85, -0.20)
+
+            if bar % 2 == 1 {
+                synth_piano_note(mut left, mut right, total, b0 + 3.0 + SWING, p2, 0.25, stab_g * 0.72, -0.22)
+                synth_piano_note(mut left, mut right, total, b0 + 3.0 + SWING, p4, 0.25, stab_g * 0.72, -0.20)
+            }
+
+            let ride_g = if is_shout { 0.145 } else { 0.115 }
+            synth_ride(mut left, mut right, total, b0 + 0.0, ride_g, true, mut rng)
+            synth_ride(mut left, mut right, total, b0 + 1.0, ride_g * 0.88, false, mut rng)
+            synth_ride(mut left, mut right, total, b0 + 1.0 + SWING, ride_g * 0.65, false, mut rng)
+            synth_ride(mut left, mut right, total, b0 + 2.0, ride_g, true, mut rng)
+            synth_ride(mut left, mut right, total, b0 + 3.0, ride_g * 0.88, false, mut rng)
+            synth_ride(mut left, mut right, total, b0 + 3.0 + SWING, ride_g * 0.65, false, mut rng)
+
+            synth_hihat_chick(mut left, mut right, total, b0 + 1.0, 0.12, mut rng)
+            synth_hihat_chick(mut left, mut right, total, b0 + 3.0, 0.12, mut rng)
+
+            synth_kick(mut left, mut right, total, b0 + 0.0, if is_shout { 0.24 } else { 0.18 })
+            synth_kick(mut left, mut right, total, b0 + 2.0, if is_shout { 0.20 } else { 0.15 })
+            if is_shout {
+                synth_kick(mut left, mut right, total, b0 + 3.0 + SWING, 0.15)
+            }
+
+            synth_snare_brush(mut left, mut right, total, b0 + 1.0, 0.13, is_shout, mut rng)
+            synth_snare_brush(mut left, mut right, total, b0 + 3.0, 0.14, is_shout, mut rng)
+            if bar % 4 == 3 {
+                synth_snare_brush(mut left, mut right, total, b0 + 2.0 + SWING, 0.15, true, mut rng)
+                synth_snare_brush(mut left, mut right, total, b0 + 3.0, 0.17, true, mut rng)
+                synth_snare_brush(mut left, mut right, total, b0 + 3.0 + SWING, 0.19, true, mut rng)
+            }
+
+            if is_bridge || bar % 8 == 7 {
+                synth_woodblock(mut left, mut right, total, b0 + 0.0 + SWING, 920.0, 0.11)
+                synth_woodblock(mut left, mut right, total, b0 + 2.0 + SWING, 1180.0, 0.12)
+            }
+        }
+
+        render_phrase_a(mut left, mut right, total, 0.0, false)
+        render_phrase_a(mut left, mut right, total, 32.0, false)
+        render_bridge(mut left, mut right, total, 64.0)
+        render_phrase_a(mut left, mut right, total, 96.0, true)
+
+        let d1: u64 = 1051
+        let d2: u64 = 1693
+        let wet_l = Vec.filled<f64>(total, 0.0)
+        let wet_r = Vec.filled<f64>(total, 0.0)
+        for i in 0u64..total {
+            let p1 = (i + total - d1) % total
+            let p2 = (i + total - d2) % total
+            wet_l[i] = left[i] + right[p1] * 0.13 + left[p2] * 0.08
+            wet_r[i] = right[i] + left[p1] * 0.13 + right[p2] * 0.08
+        }
+
+        let peak: f64 = 0.001
+        for i in 0u64..total {
+            let al = std.f64.abs(wet_l[i])
+            let ar = std.f64.abs(wet_r[i])
+            if al > peak { peak = al }
+            if ar > peak { peak = ar }
+        }
+        let drive = 1.32 / peak
+        for i in 0u64..total {
+            let xl = wet_l[i] * drive
+            let xr = wet_r[i] * drive
+            wet_l[i] = (xl / (1.0 + 0.35 * std.f64.abs(xl))) * 0.90
+            wet_r[i] = (xr / (1.0 + 0.35 * std.f64.abs(xr))) * 0.90
+        }
+
+        write_wav_stereo(out_wav, wet_l.view_of(), wet_r.view_of())?
+        std.sys.Stdio.write_out("Generated $out_wav ($total stereo samples)\n")?
+        0
+    }
+}
