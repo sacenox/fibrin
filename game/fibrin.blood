@@ -60,6 +60,14 @@ pub fn State.step_frame(
     s.vp_w = if vp_w > 1.0 { vp_w } else { 1280.0 }
     s.vp_h = if vp_h > 1.0 { vp_h } else { 720.0 }
 
+    if s.mode != MODE_PLAY {
+        s.input.jump_queued = false
+        s.input.use_queued = false
+        s.input.jump_buffer_timer = 0.0
+        s.swap_queued = false
+        s.rmb_pressed = false
+    }
+
     if s.input.consume_mute() {
         let next_m = s.sound.toggle_mute()
         s.loops.set_muted(next_m)
@@ -80,6 +88,14 @@ pub fn State.step_frame(
     if s.input.consume_restart() && (s.mode == MODE_PLAY || s.mode == MODE_PAUSE || s.mode == MODE_SUMMARY) {
         s.init_run(s.run_seed + 37)
         s.mode = MODE_PLAY
+    }
+
+    if s.mode != MODE_PLAY {
+        s.input.jump_queued = false
+        s.input.use_queued = false
+        s.input.jump_buffer_timer = 0.0
+        s.swap_queued = false
+        s.rmb_pressed = false
     }
 
     let safe_dt = gota.math.clampf(if dt == dt { dt } else { 0.0 }, 0.0, 0.1)

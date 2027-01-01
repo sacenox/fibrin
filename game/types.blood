@@ -143,6 +143,9 @@ pub struct RoomNode {
     pub secret_dir: i32
     pub secret_open: bool
     pub layout_seed: u32
+    pub pedestal_taken: bool
+    pub shrine_uses: u32
+    pub shop_sold: u32
 }
 
 pub const EMPTY_ROOM_NODE: RoomNode = RoomNode {
@@ -157,6 +160,9 @@ pub const EMPTY_ROOM_NODE: RoomNode = RoomNode {
     secret_dir: -1
     secret_open: false
     layout_seed: 0
+    pedestal_taken: false
+    shrine_uses: 0
+    shop_sold: 0
 }
 
 @repr(C)

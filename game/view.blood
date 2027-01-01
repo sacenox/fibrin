@@ -59,6 +59,13 @@ pub fn floor_vein_scale(h: u32) -> f32 {
     0.80 + (((h >> 10) & 255u32).to_f32() / 255.0) * 0.38
 }
 
+pub fn collector_banner_visible(s: State) -> bool {
+    if s.collector_active { return true }
+    if !s.collector_hunting || s.collector_warning <= 0.0 { return false }
+    let kind = s.rooms[s.current_room.to_u64()].kind
+    kind != ROOM_KIND_SHOP && kind != ROOM_KIND_BOSS
+}
+
 priv fn push_uv_sprite(
     mut batch: gota.sprite.SpriteBatch,
     uv: SpriteUv,
@@ -1517,7 +1524,7 @@ priv fn State.emit_hud(
         }
         let segs: u32 = if boss_kind == ENEMY_COLLECTOR_BOSS { 2 } else if s.floor >= 2 { 3 } else { 4 }
         gota.ui.draw_segmented_bar(mut w, mut cmd, mut data, bar_r, boss_hp / gota.math.maxf(boss_max, 1.0), segs, fill, gota.ui.rgba(0.16, 0.06, 0.08, 0.95), gota.ui.rgba(0.86, 0.66, 0.30, 1.0))
-    } else if s.collector_warning > 0.0 || s.collector_active {
+    } else if collector_banner_visible(s) {
         let tw = 370.0 * sc
         let tr = gota.ui.rect((vp_w - tw) * 0.5, margin, tw, 48.0 * sc)
         let msg = if s.collector_active { "THE COLLECTOR HUNTS YOU!" } else { "THE SCOURGE COLLECTOR AWAKENS!" }

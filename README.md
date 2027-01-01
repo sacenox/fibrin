@@ -40,7 +40,7 @@ Current limitations: desktop WebGL2 browser, Linux (Wayland/X11/headless GLES 3.
 
 Building requires the Blood compiler (`blood`). Serving the web build locally requires any static HTTP server (such as `caddy`) and a WebGL2 browser.
 
-Run all Blood checks, linter, and unit tests (`46` in `game/`, `7` in `native/`):
+Run all Blood checks, linter, and unit tests (`53` in `game/`, `8` in `native/`):
 
 ```sh
 blood pkg lock && blood check && blood lint fibrin && blood lint fibrin_native && blood test
@@ -106,8 +106,8 @@ caddy file-server --root web --listen 127.0.0.1:4197
 
 ## Layout
 
-- `game/`: pure `caps: []` Blood simulation, dungeon generator, 2D view renderer, atlas UVs, and 46 unit tests
-- `native/`: cross-platform Linux (Wayland/X11/headless GLES 3.0, PulseAudio/ALSA) and Windows (Win32/WGL, WASAPI) launcher, save persistence, in-process 164 BPM swing synth, 7 unit tests, and verbatim vendored `gota` `v0.9.2` native FFI packages (`native/vendor/gota/`)
+- `game/`: pure `caps: []` Blood simulation, dungeon generator, 2D view renderer, atlas UVs, and 53 unit tests
+- `native/`: cross-platform Linux (Wayland/X11/headless GLES 3.0, PulseAudio/ALSA) and Windows (Win32/WGL, WASAPI) launcher, save persistence, in-process 164 BPM swing synth, 8 unit tests, and verbatim vendored `gota` `v0.9.2` native FFI packages (`native/vendor/gota/`)
 - `web/`: `sacenox/gota` `v0.9.2` WebGL2 + Web Audio shell, compiled `fibrin.wasm`, 2048x2048 sprite/normal atlases, SDF font, and audio assets
 - `tools/`: Blood generators for the 164 BPM swing soundtrack (`music_gen`) and 18 Foley WAVs (`sfx_gen`)
 - `scripts/`: release WASM build (`build.sh`), native Linux build (`build-native.sh`), native Windows build (`build-windows.ps1`), audio generators (`build-music.sh`, `build-sfx.sh`), headless screenshot capture (`shots.sh`), and frame-time benchmark (`bench.sh`)

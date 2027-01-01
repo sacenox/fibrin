@@ -248,30 +248,35 @@ priv fn load_all_sfx(web_dir: str) -> Vec<LoadedSfx> needs { std.sys.Fs } fails 
     out
 }
 
-priv fn apply_window_events(
+@derive(Copy)
+pub struct WindowEventState {
+    pub mouse_x: f32
+    pub mouse_y: f32
+    pub close_requested: bool
+    pub resized: bool
+    pub fb_width: u32
+    pub fb_height: u32
+}
+
+pub fn apply_window_events(
     events: [gota.window.Event],
     mut state: fibrin.State,
-    mut mouse_x: f32,
-    mut mouse_y: f32,
-    mut scale_x: f32,
-    mut scale_y: f32,
-    mut close_requested: bool,
-    mut resized: bool,
-    mut fb_width: u32,
-    mut fb_height: u32,
+    mut win_events: WindowEventState,
 ) {
     for i in 0u64..events.len {
         match events[i] {
             .CloseRequested => {
-                close_requested = true
+                win_events.close_requested = true
             }
-            .Resize { width, height, fb_width: fbw, fb_height: fbh, .. } => {
+            .Resize { fb_width: fbw, fb_height: fbh, .. } => {
                 if fbw > 0u32 && fbh > 0u32 {
-                    fb_width = fbw
-                    fb_height = fbh
-                    scale_x = if width > 0u32 { fbw.to_f32() / width.to_f32() } else { 1.0f32 }
-                    scale_y = if height > 0u32 { fbh.to_f32() / height.to_f32() } else { 1.0f32 }
-                    resized = true
+                    if win_events.fb_width > 0u32 && win_events.fb_height > 0u32 {
+                        win_events.mouse_x = win_events.mouse_x * fbw.to_f32() / win_events.fb_width.to_f32()
+                        win_events.mouse_y = win_events.mouse_y * fbh.to_f32() / win_events.fb_height.to_f32()
+                    }
+                    win_events.fb_width = fbw
+                    win_events.fb_height = fbh
+                    win_events.resized = true
                 }
             }
             .KeyDown { keycode, .. } => {
@@ -291,21 +296,21 @@ priv fn apply_window_events(
                 }
             }
             .MouseMove { x, y } => {
-                mouse_x = x * scale_x
-                mouse_y = y * scale_y
-                state.handle_pointer(1u32, mouse_x, mouse_y, 0u32, 0.0f32)
+                win_events.mouse_x = x
+                win_events.mouse_y = y
+                state.handle_pointer(1u32, win_events.mouse_x, win_events.mouse_y, 0u32, 0.0f32)
             }
             .MouseButton { button, down } => {
                 let kind: u32 = if down { 2u32 } else { 3u32 }
-                state.handle_pointer(kind, mouse_x, mouse_y, map_mouse_button(button), 0.0f32)
+                state.handle_pointer(kind, win_events.mouse_x, win_events.mouse_y, map_mouse_button(button), 0.0f32)
             }
             .MouseWheel { dy, .. } => {
-                state.handle_pointer(4u32, mouse_x, mouse_y, 0u32, -dy * 120.0f32)
+                state.handle_pointer(4u32, win_events.mouse_x, win_events.mouse_y, 0u32, -dy * 120.0f32)
             }
             .Focus { focused } => {
                 if !focused {
                     state.handle_scancode(0xFFFF_FFFFu32, false)
-                    state.handle_pointer(3u32, mouse_x, mouse_y, 0u32, 0.0f32)
+                    state.handle_pointer(3u32, win_events.mouse_x, win_events.mouse_y, 0u32, 0.0f32)
                 }
             }
             _ => {}
@@ -402,12 +407,14 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
     let cmd = Vec.filled<u32>(gota.render.CMD_CAPACITY.to_u64(), 0u32)
     let data = Vec.filled<f32>(gota.render.DATA_CAPACITY.to_u64(), 0.0f32)
     let events: Vec<gota.window.Event> = []
-    let mouse_x: f32 = win.fb_width().to_f32() * 0.5f32
-    let mouse_y: f32 = win.fb_height().to_f32() * 0.5f32
-    let scale_x: f32 = 1.0f32
-    let scale_y: f32 = 1.0f32
-    let fb_width: u32 = win.fb_width()
-    let fb_height: u32 = win.fb_height()
+    let win_events = WindowEventState {
+        mouse_x: win.fb_width().to_f32() * 0.5f32
+        mouse_y: win.fb_height().to_f32() * 0.5f32
+        close_requested: false
+        resized: false
+        fb_width: win.fb_width()
+        fb_height: win.fb_height()
+    }
     let rendered: u64 = 0u64
     let start_ns = std.perf.now_ns()
     let render_end_ns = start_ns
@@ -453,34 +460,23 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                 events.clear()
                 win.poll_events(mut events)
 
-                let close_requested = false
-                let resized = false
-                apply_window_events(
-                    events.view_of(),
-                    mut state,
-                    mut mouse_x,
-                    mut mouse_y,
-                    mut scale_x,
-                    mut scale_y,
-                    mut close_requested,
-                    mut resized,
-                    mut fb_width,
-                    mut fb_height,
-                )
+                win_events.close_requested = false
+                win_events.resized = false
+                apply_window_events(events.view_of(), mut state, mut win_events)
 
-                if close_requested {
+                if win_events.close_requested {
                     win.request_close()
                     break
                 }
-                if resized {
-                    let rz = try ctx.resize_surface(fb_width, fb_height)
+                if win_events.resized {
+                    let rz = try ctx.resize_surface(win_events.fb_width, win_events.fb_height)
                     match move rz {
                         .Err(e) => {
                             loop_err = .Some(move e)
                             break
                         }
                         .Ok(_) => {
-                            r2d.resize(ctx.gl, fb_width, fb_height)
+                            r2d.resize(ctx.gl, win_events.fb_width, win_events.fb_height)
                         }
                     }
                 }

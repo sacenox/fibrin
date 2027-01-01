@@ -211,6 +211,14 @@ priv fn safe_muzzle_pos(grid: gota.physics.TileGrid2D, ox: f32, oy: f32, dx: f32
 
 pub fn State.init_run(mut s: State, seed: u32) {
     s.shot_mode = SHOT_NONE
+    s.input.jump_queued = false
+    s.input.use_queued = false
+    s.input.restart_queued = false
+    s.input.jump_buffer_timer = 0.0
+    s.swap_queued = false
+    s.rmb_pressed = false
+    s.ptr_pressed = false
+    s.ptr_released = false
     s.floor = 1
     s.score = 0
     s.scourge = 0
@@ -834,6 +842,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
         if dx * dx + dy * dy <= 66.0 * 66.0 {
             if s.shop_offers[i].is_scourge_deal {
                 s.shop_offers[i].sold = true
+                s.rooms[s.current_room.to_u64()].shop_sold = s.rooms[s.current_room.to_u64()].shop_sold | (1u32 << i.to_u32())
                 s.player.damage_mult *= 1.5
                 s.mark_weapon_scourged(s.player.primary_wpn)
                 s.add_scourge(1)
@@ -844,6 +853,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
             } else if s.player.coins >= s.shop_offers[i].cost {
                 s.player.coins -= s.shop_offers[i].cost
                 s.shop_offers[i].sold = true
+                s.rooms[s.current_room.to_u64()].shop_sold = s.rooms[s.current_room.to_u64()].shop_sold | (1u32 << i.to_u32())
                 let k = s.shop_offers[i].kind
                 if k == 0 {
                     s.player.synergies = s.player.synergies | SYN_CHERRY_TONIC
@@ -884,6 +894,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
 
         if s.props[i].kind == PROP_PEDESTAL && !s.props[i].taken {
             s.props[i].taken = true
+            s.rooms[s.current_room.to_u64()].pedestal_taken = true
             let is_secret = s.rooms[s.current_room.to_u64()].kind == ROOM_KIND_SECRET
             if is_secret {
                 s.player.primary_wpn = if s.floor == 2 { WPN_BUGLE } else { WPN_SYRINGE }
@@ -911,6 +922,7 @@ pub fn State.interact_or_bomb(mut s: State) -> bool {
 
         if s.props[i].kind == PROP_SHRINE && s.props[i].uses_left > 0 {
             s.props[i].uses_left -= 1
+            s.rooms[s.current_room.to_u64()].shrine_uses = s.props[i].uses_left
             s.props[i].bounce = 1.0
             let roll = s.next_u32() % 3
             if roll == 0 {
@@ -1413,15 +1425,17 @@ pub fn State.step_fixed(mut s: State, dt: f32) {
     s.player.recoil_kick *= gota.math.expf(-16.0 * eff_dt)
     s.player.squash *= gota.math.expf(-11.0 * eff_dt)
 
-    if s.collector_hunting && !s.collector_active && s.rooms[s.current_room.to_u64()].kind != ROOM_KIND_SHOP && s.rooms[s.current_room.to_u64()].kind != ROOM_KIND_BOSS {
+    if s.collector_hunting && !s.collector_active {
         if s.collector_warning > 0.0 {
-            s.collector_warning -= eff_dt
-            if s.collector_warning <= 0.0 {
-                let _ = s.spawn_enemy(ENEMY_COLLECTOR, ROOM_PIXEL_W * 0.5, 96.0, true)
-                s.collector_active = true
-                s.trauma(0.42)
-                let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.95, 0.0)
-            }
+            s.collector_warning = gota.math.maxf(0.0, s.collector_warning - eff_dt)
+        }
+        let collector_room_kind = s.rooms[s.current_room.to_u64()].kind
+        if s.collector_warning <= 0.0 && collector_room_kind != ROOM_KIND_SHOP && collector_room_kind != ROOM_KIND_BOSS {
+            s.collector_warning = 0.0
+            let _ = s.spawn_enemy(ENEMY_COLLECTOR, ROOM_PIXEL_W * 0.5, 96.0, true)
+            s.collector_active = true
+            s.trauma(0.42)
+            let _ = s.sound.push(CUE_SCOURGE_LAUGH, 0.90 * s.settings.sfx_vol, 0.95, 0.0)
         }
     }
 

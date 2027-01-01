@@ -150,3 +150,47 @@ test "in-process soundtrack synth produces non-silent stereo 164 bpm loop" {
     }
     assert peak > 0.25f32 && peak <= 1.0f32
 }
+
+test "hiDPI mouse moves use framebuffer pixels without double scaling" {
+    let state = new_fibrin_state()
+    let events = [
+        gota.window.Event.Resize {
+            width: 640u32
+            height: 360u32
+            fb_width: 1280u32
+            fb_height: 720u32
+            scale: 2.0f32
+        },
+        gota.window.Event.MouseMove { x: 320.0f32, y: 180.0f32 },
+    ]
+    let win_events = WindowEventState {
+        mouse_x: 640.0f32
+        mouse_y: 360.0f32
+        close_requested: false
+        resized: false
+        fb_width: 1280u32
+        fb_height: 720u32
+    }
+    apply_window_events(events, mut state, mut win_events)
+    assert win_events.resized
+    assert std.f32.abs(win_events.mouse_x - 320.0f32) < 0.01f32
+    assert std.f32.abs(win_events.mouse_y - 180.0f32) < 0.01f32
+    assert std.f32.abs(state.ptr_x - 320.0f32) < 0.01f32
+    assert std.f32.abs(state.ptr_y - 180.0f32) < 0.01f32
+
+    let events2 = [
+        gota.window.Event.Resize {
+            width: 1280u32
+            height: 720u32
+            fb_width: 2560u32
+            fb_height: 1440u32
+            scale: 2.0f32
+        },
+    ]
+    win_events.resized = false
+    apply_window_events(events2, mut state, mut win_events)
+    assert win_events.resized
+    assert win_events.fb_width == 2560u32 && win_events.fb_height == 1440u32
+    assert std.f32.abs(win_events.mouse_x - 640.0f32) < 0.01f32
+    assert std.f32.abs(win_events.mouse_y - 360.0f32) < 0.01f32
+}

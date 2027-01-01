@@ -1259,3 +1259,257 @@ test "floor vein hash varies rotation flip and scale deterministically across ti
     assert floor_vein_hash(3, 4, 0, 1) != floor_vein_hash(4, 4, 0, 1)
     assert floor_vein_hash(3, 4, 0, 1) != floor_vein_hash(3, 4, 1, 1)
 }
+
+test "shop offers stay sold across room re-entry without restocking" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let shop_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SHOP {
+            shop_idx = i
+            break
+        }
+    }
+    s.load_room(shop_idx, -1)
+    s.player.coins = 50
+    s.player.hearts_half = 6
+    s.player.body.x = s.shop_offers[0].x
+    s.player.body.y = s.shop_offers[0].y + 10.0
+    assert s.interact_or_bomb()
+    let coins_after_tonic = s.player.coins
+    s.player.body.x = s.shop_offers[3].x
+    s.player.body.y = s.shop_offers[3].y + 10.0
+    assert s.interact_or_bomb()
+    let damage_after_deal = s.player.damage_mult
+    let scourge_after_deal = s.scourge
+    assert s.rooms[shop_idx.to_u64()].shop_sold == 9u32
+    s.player.bombs = 0
+    s.load_room(0, -1)
+    s.load_room(shop_idx, -1)
+    assert s.shop_offers[0].sold
+    assert !s.shop_offers[1].sold
+    assert !s.shop_offers[2].sold
+    assert s.shop_offers[3].sold
+    s.player.body.x = s.shop_offers[0].x
+    s.player.body.y = s.shop_offers[0].y + 10.0
+    assert !s.interact_or_bomb()
+    assert s.player.coins == coins_after_tonic
+    s.player.body.x = s.shop_offers[3].x
+    s.player.body.y = s.shop_offers[3].y + 10.0
+    assert !s.interact_or_bomb()
+    assert gota.math.absf(s.player.damage_mult - damage_after_deal) < 0.0001
+    assert s.scourge == scourge_after_deal
+}
+
+test "greed dice shrine uses persist across room re-entry" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let sh_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SHRINE {
+            sh_idx = i
+            break
+        }
+    }
+    s.load_room(sh_idx, -1)
+    s.player.bombs = 0
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 12.0
+    assert s.interact_or_bomb()
+    assert s.interact_or_bomb()
+    assert s.interact_or_bomb()
+    assert !s.interact_or_bomb()
+    assert s.rooms[sh_idx.to_u64()].shrine_uses == 0u32
+    let coins_after = s.player.coins
+    let damage_after = s.player.damage_mult
+    let scourge_after = s.scourge
+    s.load_room(0, -1)
+    s.load_room(sh_idx, -1)
+    assert s.rooms[sh_idx.to_u64()].shrine_uses == 0u32
+    let shrine_uses: u64 = 99u64
+    for i in 0u64..MAX_PROPS {
+        if s.props[i].active && s.props[i].kind == PROP_SHRINE {
+            shrine_uses = s.props[i].uses_left.to_u64()
+        }
+    }
+    assert shrine_uses == 0u64
+    s.player.bombs = 0
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 12.0
+    assert !s.interact_or_bomb()
+    assert s.player.coins == coins_after
+    assert gota.math.absf(s.player.damage_mult - damage_after) < 0.0001
+    assert s.scourge == scourge_after
+}
+
+test "secret alcove pedestal stays taken across room re-entry" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    s.advance_to_next_floor()
+    let secret_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_SECRET {
+            secret_idx = i
+            break
+        }
+    }
+    s.load_room(secret_idx, -1)
+    s.player.bombs = 0
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 16.0
+    assert s.interact_or_bomb()
+    assert s.rooms[secret_idx.to_u64()].pedestal_taken
+    let damage_after = s.player.damage_mult
+    let score_after = s.score
+    s.load_room(0, -1)
+    s.load_room(secret_idx, -1)
+    assert s.rooms[secret_idx.to_u64()].pedestal_taken
+    let pedestal_taken = false
+    for i in 0u64..MAX_PROPS {
+        if s.props[i].active && s.props[i].kind == PROP_PEDESTAL {
+            pedestal_taken = s.props[i].taken
+        }
+    }
+    assert pedestal_taken
+    s.player.bombs = 0
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 16.0
+    assert !s.interact_or_bomb()
+    assert gota.math.absf(s.player.damage_mult - damage_after) < 0.0001
+    assert s.score == score_after
+}
+
+test "collector warning persists across room transition and clears on spawn" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let t_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        if s.rooms[i.to_u64()].kind == ROOM_KIND_TREASURE {
+            t_idx = i
+            break
+        }
+    }
+    s.load_room(t_idx, -1)
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 16.0
+    assert s.interact_or_bomb()
+    assert s.collector_hunting
+    assert s.collector_warning > 2.5
+    assert collector_banner_visible(s)
+    s.load_room(0, -1)
+    assert !s.collector_active
+    assert s.collector_warning > 2.5
+    let spawned_early = false
+    for i in 0u64..MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == ENEMY_COLLECTOR {
+            spawned_early = true
+        }
+    }
+    assert !spawned_early
+    for _ in 0u32..380u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.collector_active
+    assert s.collector_warning == 0.0
+}
+
+test "collector timer ticks in shop and possession clears hunt banner" {
+    let s = make_test_state()
+    s.mode = MODE_PLAY
+    let t_idx: u32 = 0
+    let shop_idx: u32 = 0
+    let b_idx: u32 = 0
+    for i in 0u32..s.room_count {
+        let k = s.rooms[i.to_u64()].kind
+        if k == ROOM_KIND_TREASURE { t_idx = i }
+        else if k == ROOM_KIND_SHOP { shop_idx = i }
+        else if k == ROOM_KIND_BOSS { b_idx = i }
+    }
+    s.load_room(t_idx, -1)
+    s.player.body.x = ROOM_PIXEL_W * 0.5
+    s.player.body.y = ROOM_PIXEL_H * 0.5 + 16.0
+    assert s.interact_or_bomb()
+    let warning_start = s.collector_warning
+    s.load_room(shop_idx, -1)
+    assert !s.collector_active
+    assert !collector_banner_visible(s)
+    for _ in 0u32..60u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.collector_warning < warning_start
+    assert !s.collector_active
+    for _ in 0u32..400u32 {
+        s.step_fixed(SIM_DT)
+    }
+    assert s.collector_warning == 0.0
+    assert !s.collector_active
+    assert !collector_banner_visible(s)
+    s.load_room(b_idx, -1)
+    assert !s.collector_hunting
+    assert s.collector_warning == 0.0
+    assert !s.collector_active
+    assert !collector_banner_visible(s)
+}
+
+test "queued title inputs do not leak into first gameplay frame" {
+    let s = make_test_state()
+    assert s.mode == MODE_TITLE
+    s.handle_scancode(gota.input.KEY_SPACE, true)
+    s.handle_scancode(gota.input.KEY_E, true)
+    s.handle_scancode(gota.input.KEY_Q, true)
+    s.handle_pointer(2u32, 640.0, 360.0, 2u32, 0.0)
+    s.handle_pointer(2u32, 640.0, 360.0, 0u32, 0.0)
+    s.handle_pointer(3u32, 640.0, 360.0, 0u32, 0.0)
+    let primary_before = s.player.primary_wpn
+    s.handle_scancode(gota.input.KEY_ENTER, true)
+    assert s.mode == MODE_PLAY
+    assert !s.input.jump_queued
+    assert !s.input.use_queued
+    assert !s.input.restart_queued
+    assert !s.swap_queued
+    assert !s.rmb_pressed
+    assert !s.ptr_pressed
+    assert !s.ptr_released
+    let bombs_before = s.player.bombs
+    s.step_fixed(SIM_DT)
+    assert s.player.dodge_timer == 0.0
+    assert s.player.bombs == bombs_before
+    assert s.player.primary_wpn == primary_before
+}
+
+test "pause resume and summary restart discard stale one-shot inputs" {
+    let s = make_test_state()
+    s.mode = MODE_PAUSE
+    s.prev_mode = MODE_PLAY
+    let primary_before = s.player.primary_wpn
+    let bombs_before = s.player.bombs
+    s.handle_scancode(gota.input.KEY_SPACE, true)
+    s.handle_scancode(gota.input.KEY_E, true)
+    s.handle_scancode(gota.input.KEY_Q, true)
+    s.handle_pointer(2u32, 640.0, 360.0, 2u32, 0.0)
+    s.handle_scancode(gota.input.KEY_ESC, true)
+    let cmd = [0u32; 4096]
+    let data = [0.0f32; 65536]
+    let _ = s.step_frame(SIM_DT, 1280.0, 720.0, mut cmd, mut data)
+    assert s.mode == MODE_PLAY
+    assert s.player.dodge_timer == 0.0
+    assert s.player.bombs == bombs_before
+    assert s.player.primary_wpn == primary_before
+
+    let s2 = make_test_state()
+    s2.mode = MODE_SUMMARY
+    s2.handle_scancode(gota.input.KEY_SPACE, true)
+    s2.handle_scancode(gota.input.KEY_E, true)
+    s2.handle_scancode(gota.input.KEY_Q, true)
+    s2.handle_pointer(2u32, 640.0, 360.0, 2u32, 0.0)
+    s2.handle_pointer(2u32, 640.0, 360.0, 0u32, 0.0)
+    s2.handle_pointer(3u32, 640.0, 360.0, 0u32, 0.0)
+    let primary2 = s2.player.primary_wpn
+    s2.init_run(s2.run_seed + 53)
+    s2.mode = MODE_PLAY
+    let bombs2 = s2.player.bombs
+    s2.step_fixed(SIM_DT)
+    assert s2.player.dodge_timer == 0.0
+    assert s2.player.bombs == bombs2
+    assert s2.player.primary_wpn == primary2
+}
